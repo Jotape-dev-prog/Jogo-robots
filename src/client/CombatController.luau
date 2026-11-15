@@ -5,10 +5,11 @@
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local Items = require(ReplicatedStorage.Shared.Config.Items)
 local Net = require(ReplicatedStorage.Shared.Net)
+local State = require(script.Parent.State)
 local Sound = require(script.Parent.SoundController)
 local GridController = require(script.Parent.GridController)
 local AnimationController = require(script.Parent.AnimationController)
@@ -38,43 +39,19 @@ local function aimDirection(root: BasePart): Vector3
 	return root.CFrame.LookVector
 end
 
--- Efeito visual local e rápido do golpe.
-local function playEffect(root: BasePart, dir: Vector3, result: any)
-	if result.Pattern == "Line" then
-		-- Rifle: clarão, projétil e cápsula saindo da boca do cano
-		local shoulder, reach = AnimationController.AvatarMuzzle(player)
-		FxController.Shot(shoulder or (root.Position + Vector3.new(0, 1, 0)), reach, dir, result.Range, nil)
-		return
-	end
-	local fx = Instance.new("Part")
-	fx.Anchored = true
-	fx.CanCollide = false
-	fx.CanQuery = false
-	fx.CanTouch = false
-	fx.Material = Enum.Material.Neon
-	fx.Color = if result.Hits > 0 then Color3.fromRGB(255, 220, 120) else Color3.fromRGB(200, 200, 220)
-	fx.Transparency = 0.35
-	local ground = root.Position - Vector3.new(0, 2.5, 0)
-	local facing = CFrame.lookAt(ground, ground + dir)
+-- Arma que o avatar está usando, pelo estado replicado (para o golpe aparecer na hora do clique,
+-- sem esperar a resposta do servidor).
+local function equippedWeapon(): Items.WeaponStats?
+	local data = State.Data
+	local parsed = if data then Items.Parse(data.AvatarWeapon) else nil
+	return if parsed and parsed.Kind == "Weapon" then Items.Weapons[parsed.Type] else nil
+end
 
-	if result.Pattern == "Circle" then
-		fx.Shape = Enum.PartType.Cylinder
-		fx.Size = Vector3.new(0.3, result.Range * 2, result.Range * 2)
-		fx.CFrame = CFrame.new(ground) * CFrame.Angles(0, 0, math.rad(90))
-	elseif result.Pattern == "Line" then
-		fx.Size = Vector3.new(0.4, 0.4, result.Range)
-		fx.CFrame = facing * CFrame.new(0, 2, -result.Range / 2)
-	else
-		local width = 2 * result.Range * math.sin(math.rad((result.Angle or 90) / 2))
-		fx.Size = Vector3.new(width, 0.3, result.Range)
-		fx.CFrame = facing * CFrame.new(0, 0.5, -result.Range / 2)
-	end
-	fx.Parent = workspace
-	local tween = TweenService:Create(fx, TweenInfo.new(0.25), { Transparency = 1 })
-	tween:Play()
-	tween.Completed:Once(function()
-		fx:Destroy()
-	end)
+-- Animação e efeito do golpe no próprio cliente.
+local function playSwing(root: BasePart, dir: Vector3, pattern: string, range: number, angle: number)
+	local variant = AnimationController.AvatarAttack(player, pattern, dir)
+	local shoulder, reach = AnimationController.AvatarMuzzle(player)
+	FxController.Swing(pattern, root.Position, dir, range, angle, variant, true, shoulder, reach)
 end
 
 local function attack()
@@ -89,15 +66,25 @@ local function attack()
 	local dir = aimDirection(root)
 	-- o avatar vira para onde o golpe vai (o rifle e a espada apontam para o alvo)
 	root.CFrame = CFrame.lookAt(root.Position, root.Position + dir)
+	-- O golpe começa já; o servidor decide o dano e quem foi acertado.
+	local weapon = equippedWeapon()
+	if weapon then
+		localCooldownUntil = os.clock() + weapon.Cooldown * 0.9
+		playSwing(root, dir, weapon.Pattern, weapon.Range, weapon.Angle or 90)
+		Sound.PlayAttack(weapon.Pattern, 0)
+	end
 	local ok, result = pcall(function()
 		return Net.Function("Attack"):InvokeServer(dir)
 	end)
 	busy = false
 	if ok and result and result.Ok then
-		localCooldownUntil = os.clock() + (result.Cooldown or 0.5) * 0.9
-		playEffect(root, dir, result)
-		AnimationController.AvatarAttack(player, result.Pattern, dir)
-		Sound.PlayAttack(result.Pattern, result.Hits)
+		localCooldownUntil = math.max(localCooldownUntil, os.clock() + (result.Cooldown or 0.5) * 0.5)
+		if not weapon then
+			playSwing(root, dir, result.Pattern, result.Range, result.Angle or 90)
+			Sound.PlayAttack(result.Pattern, result.Hits)
+		elseif result.Hits > 0 and result.Pattern == "Circle" then
+			Sound.Play("HeavyHit")
+		end
 	end
 end
 

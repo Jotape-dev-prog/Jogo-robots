@@ -93,9 +93,10 @@ local function handleAttack(player: Player, aim: any): RemoteGuard.Result
 		dir = aim
 	end
 	local damage = weapon.Damage * Rarity.Multiplier(tier) * AVATAR_DAMAGE_FACTOR
-	local hits, kills = HordeService.PlayerAttack(player, weapon, root.Position, dir, damage)
+	local hits, kills, positions = HordeService.PlayerAttack(player, weapon, root.Position, dir, damage)
 	local playerHits = PvpService.PlayerAttack(player, weapon, tier, root.Position, dir)
-	Fx.Attack(weapon, root.Position, dir, {}, player.UserId) -- os outros jogadores veem o golpe
+	-- os outros jogadores veem o golpe; todos veem o impacto em quem foi acertado
+	Fx.Attack(weapon, root.Position, dir, positions, player.UserId)
 	return {
 		Ok = true,
 		Hits = hits + playerHits,

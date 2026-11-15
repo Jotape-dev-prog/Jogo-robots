@@ -1,11 +1,17 @@
 --!strict
--- Desenha os efeitos de combate avisados pelo servidor (FxEvent):
---   Espada (Cone): leque de lâminas brilhantes  •  Martelo (Circle): onda de impacto + atordoamento
---   Rifle (Line): rastro do tiro + clarão  •  Acertos: faíscas
--- Efeitos longe da câmera são ignorados, e há um limite por frame para não pesar no celular.
+-- Desenha os efeitos de combate:
+--   Espada (Cone): rastro na lâmina + onda em meia-lua que corre até o fim do alcance
+--   Martelo (Circle): pancada no chão (clarão, rachaduras, pedras, poeira) + onda de impacto
+--   Rifle (Line): clarão, projétil, rastro, fumaça e cápsula
+--   Zumbis: garras rasgando / pancada dos grandes, no instante que a animação acerta
+--   Acertos: faíscas, estrela de impacto e o corpo de quem apanhou pisca
+-- Os golpes dos robôs e dos outros jogadores chegam pelo FxEvent; o impacto espera a arma
+-- chegar (AnimationController.ImpactDelay). Efeitos longe da câmera são ignorados, e há um limite
+-- por lote para não pesar no celular.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -26,6 +32,9 @@ local FxController = {}
 local folder: Folder
 local sparkPart: Part
 local sparkEmitter: ParticleEmitter
+local flashes: { Highlight } = {}
+local flashIndex = 0
+local lastClawSound = 0
 
 local function neon(size: Vector3, cframe: CFrame, color: Color3, shape: Enum.PartType?): Part
 	local p = Instance.new("Part")
@@ -57,10 +66,71 @@ local function fadeOut(p: BasePart, seconds: number, goal: { [string]: any }?)
 	end)
 end
 
-local function sparks(position: Vector3, color: Color3, amount: number)
-	sparkPart.CFrame = CFrame.new(position + Vector3.new(0, 2.5, 0))
+-- Faíscas. As posições de acerto vêm no chão: sem `exact`, sobem para a altura do corpo.
+local function sparks(position: Vector3, color: Color3, amount: number, exact: boolean?)
+	sparkPart.CFrame = CFrame.new(if exact then position else position + Vector3.new(0, 2.5, 0))
 	sparkEmitter.Color = ColorSequence.new(color)
 	sparkEmitter:Emit(amount)
+end
+
+-- Estrela de impacto: lâminas cruzadas que abrem e somem num instante.
+local function impactStar(position: Vector3, color: Color3, size: number)
+	local spin = math.random() * math.pi
+	for i = 0, 2 do
+		local blade = neon(
+			Vector3.new(size * 0.9, 0.14, 0.14),
+			CFrame.new(position) * CFrame.Angles(0, spin, spin + i * math.pi / 3),
+			color
+		)
+		blade.Transparency = 0.05
+		fadeOut(blade, 0.16, { Size = Vector3.new(size * 2.6, 0.04, 0.04) })
+	end
+	local core =
+		neon(Vector3.new(0.5, 0.5, 0.5) * size, CFrame.new(position), Color3.new(1, 1, 1), Enum.PartType.Ball)
+	core.Transparency = 0.1
+	fadeOut(core, 0.12, { Size = Vector3.new(1.3, 1.3, 1.3) * size })
+end
+
+-- Pedaços voando (pedra do chão, gosma de zumbi): partes soltas que caem com a gravidade.
+local function debris(position: Vector3, count: number, color: Color3, material: Enum.Material, force: number)
+	for _ = 1, count do
+		local size = 0.2 + math.random() * 0.3
+		local p = Instance.new("Part")
+		p.Size = Vector3.new(size, size, size)
+		p.Color = color
+		p.Material = material
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.CFrame = CFrame.new(position + Vector3.new(math.random() - 0.5, 0.3, math.random() - 0.5))
+			* CFrame.Angles(math.random() * 6, math.random() * 6, 0)
+		p.Parent = folder
+		local angle = math.random() * math.pi * 2
+		local out = 4 + math.random() * 9
+		p.AssemblyLinearVelocity =
+			Vector3.new(math.cos(angle) * out, force * (0.7 + math.random() * 0.6), math.sin(angle) * out)
+		p.AssemblyAngularVelocity = Vector3.new(math.random() * 12, math.random() * 12, math.random() * 12)
+		Debris:AddItem(p, 0.75)
+	end
+end
+
+-- O corpo de quem levou o golpe pisca (contorno cheio que some rápido).
+local function flash(adornee: Instance)
+	if #flashes == 0 then
+		return
+	end
+	flashIndex = flashIndex % #flashes + 1
+	local h = flashes[flashIndex]
+	h.Adornee = adornee
+	h.FillTransparency = 0.35
+	local tween = TweenService:Create(h, TweenInfo.new(0.16), { FillTransparency = 1 })
+	tween:Play()
+	tween.Completed:Once(function(state)
+		if state == Enum.PlaybackState.Completed and h.Adornee == adornee then
+			h.Adornee = nil
+		end
+	end)
 end
 
 local function stunMark(position: Vector3, seconds: number)
@@ -150,6 +220,13 @@ local function event(entry: any)
 		-- Zumbi derrotado: poeira + gosma verde
 		puff(position + Vector3.new(0, 1, 0), Color3.fromRGB(120, 110, 95), 4, 2 * entry.z, 3)
 		sparks(position, Color3.fromRGB(120, 230, 90), 10)
+		debris(
+			position + Vector3.new(0, 2 * entry.z, 0),
+			math.min(8, 3 + math.floor(entry.z * 2)),
+			Color3.fromRGB(95, 150, 70),
+			Enum.Material.SmoothPlastic,
+			16
+		)
 	elseif entry.t == "i" then
 		-- Núcleo invadido: onda vermelha e tremor para o dono da base
 		local ring = neon(
@@ -272,6 +349,210 @@ function FxController.Shot(
 	end)
 end
 
+-- Distância do personagem local até um ponto (para o tremor da câmera).
+local function distanceToPlayer(position: Vector3): number
+	local character = localPlayer.Character
+	local root = if character then character:FindFirstChild("HumanoidRootPart") else nil
+	return if root and root:IsA("BasePart") then (root.Position - position).Magnitude else math.huge
+end
+
+-- Corte da espada: onda em meia-lua que nasce na lâmina e corre até o fim do alcance.
+-- variant: 0 = direita→esquerda, 1 = esquerda→direita, 2 = de cima para baixo.
+local function slash(
+	center: Vector3,
+	dir: Vector3,
+	range: number,
+	angle: number,
+	variant: number,
+	color: Color3
+)
+	local base = CFrame.lookAt(center, center + dir)
+	local r1 = range * 0.92
+	if variant == 2 then
+		-- golpe de cima: meia-lua em pé que voa para a frente rente ao chão
+		local count = 7
+		local r0 = 3.4
+		local from, to = 0.85, -0.55
+		local length = 2 * r0 * math.tan(math.abs(to - from) / (count - 1) / 2) * 1.1
+		local travel = CFrame.new(0, 0, -(r1 - r0))
+		for i = 0, count - 1 do
+			local a = from + (to - from) * (i / (count - 1))
+			task.delay(i * 0.012, function()
+				local at = CFrame.Angles(a, 0, 0) * CFrame.new(0, 0, -r0)
+				local seg = neon(Vector3.new(0.1, length, 0.6), base * at, color)
+				seg.Transparency = 0.15
+				fadeOut(seg, 0.24, { CFrame = base * travel * at, Size = Vector3.new(0.05, length, 0.15) })
+			end)
+		end
+		return
+	end
+	local count = 9
+	local r0 = math.min(5.5, range * 0.45)
+	local half = math.rad((if angle > 0 then angle else 90) / 2)
+	local from, to = -half, half
+	if variant == 1 then
+		from, to = half, -half
+	end
+	local length = 2 * r0 * math.tan(math.abs(to - from) / (count - 1) / 2) * 1.1
+	local grow = r1 / r0
+	for i = 0, count - 1 do
+		local a = from + (to - from) * (i / (count - 1))
+		task.delay(i * 0.011, function()
+			local turn = CFrame.Angles(0, -a, 0)
+			local seg = neon(Vector3.new(length, 0.1, 0.6), base * turn * CFrame.new(0, 0, -r0), color)
+			seg.Transparency = 0.15
+			fadeOut(seg, 0.24, {
+				CFrame = base * turn * CFrame.new(0, 0, -r1),
+				Size = Vector3.new(length * grow, 0.05, 0.15),
+			})
+		end)
+	end
+end
+
+-- Onda de choque: anel (vazado) de segmentos que abre no chão.
+local function shockwave(center: Vector3, r0: number, r1: number, color: Color3, seconds: number)
+	local count = 16
+	local chord = 2 * math.tan(math.pi / count) * 1.05
+	local base = CFrame.new(center)
+	for i = 1, count do
+		local turn = CFrame.Angles(0, (i / count) * math.pi * 2, 0)
+		local seg = neon(Vector3.new(r0 * chord, 0.5, 0.45), base * turn * CFrame.new(0, 0, -r0), color)
+		seg.Transparency = 0.15
+		fadeOut(seg, seconds, {
+			CFrame = base * turn * CFrame.new(0, -0.15, -r1),
+			Size = Vector3.new(r1 * chord, 0.12, 0.2),
+		})
+	end
+end
+
+-- Pancada do martelo: clarão e rachaduras onde a cabeça bate, pedras e poeira subindo, e a
+-- onda de impacto abrindo em volta de quem bateu (é a área que acerta).
+local function slam(center: Vector3, contact: Vector3, range: number, color: Color3)
+	local flat = CFrame.new(contact) * CFrame.Angles(0, 0, math.rad(90))
+	local disc = neon(Vector3.new(0.25, 3, 3), flat, Color3.fromRGB(255, 240, 200), Enum.PartType.Cylinder)
+	disc.Transparency = 0.1
+	local light = Instance.new("PointLight")
+	light.Color = color
+	light.Range = 13
+	light.Brightness = 2.2
+	light.Parent = disc
+	fadeOut(disc, 0.18, { Size = Vector3.new(0.1, 6.5, 6.5) })
+	for i = 1, 6 do
+		local a = (i / 6) * math.pi * 2 + math.random() * 0.6
+		local len = 2.5 + math.random() * 2.5
+		local crack = neon(
+			Vector3.new(0.14, 0.06, len),
+			CFrame.new(contact) * CFrame.Angles(0, a, 0) * CFrame.new(0, 0.05, -len / 2 - 0.4),
+			color
+		)
+		crack.Transparency = 0.1
+		fadeOut(crack, 0.5)
+	end
+	-- a onda mostra a área do golpe: anel abrindo + um disco bem fraco por baixo
+	shockwave(center, 1.5, range, color, 0.36)
+	local area = neon(
+		Vector3.new(0.1, 3, 3),
+		CFrame.new(center) * CFrame.Angles(0, 0, math.rad(90)),
+		color,
+		Enum.PartType.Cylinder
+	)
+	area.Transparency = 0.8
+	fadeOut(area, 0.3, { Size = Vector3.new(0.05, range * 2, range * 2) })
+	puff(contact + Vector3.new(0, 0.6, 0), Color3.fromRGB(150, 135, 110), 6, 5, 2.5)
+	debris(contact, 7, Color3.fromRGB(110, 100, 90), Enum.Material.Slate, 24)
+	sparks(contact + Vector3.new(0, 0.5, 0), color, 14, true)
+	local d = distanceToPlayer(contact)
+	if d < 45 then
+		shake(0.9 * (1 - d / 45), 0.25)
+	end
+end
+
+-- Efeito do golpe de uma arma (sem os acertos). `avatar`: a origem é o meio do corpo do jogador;
+-- nos robôs a origem é o chão. shoulder/reach: boca do cano do rifle.
+function FxController.Swing(
+	pattern: string,
+	origin: Vector3,
+	direction: Vector3,
+	range: number,
+	angle: number,
+	variant: number,
+	avatar: boolean,
+	shoulder: Vector3?,
+	reach: number
+)
+	if not folder then
+		return
+	end
+	local flatDir = Vector3.new(direction.X, 0, direction.Z)
+	local dir = if flatDir.Magnitude > 0.01 then flatDir.Unit else Vector3.zAxis
+	local color = COLORS[pattern] or COLORS.Cone
+	local delay = AnimationController.ImpactDelay[pattern] or 0
+	if pattern == "Line" then
+		FxController.Shot(shoulder or (origin + Vector3.new(0, 2.6, 0)), reach, dir, range, color)
+	elseif pattern == "Circle" then
+		local ground = if avatar then origin - Vector3.new(0, 2.8, 0) else origin + Vector3.new(0, 0.3, 0)
+		task.delay(delay, slam, ground, ground + dir * (if avatar then 3.4 else 5.2), range, color)
+	else
+		local center = origin + Vector3.new(0, if avatar then 0.5 else 4.2, 0)
+		task.delay(math.max(0, delay - 0.06), slash, center, dir, range, angle, variant, color)
+	end
+end
+
+-- O golpe chegou em alguém: faíscas, estrela, o zumbi dá um tranco e pisca.
+local function impact(hit: Vector3, color: Color3, heavy: boolean, stun: number?)
+	sparks(hit, color, 8)
+	impactStar(hit + Vector3.new(0, 2.6, 0), color, if heavy then 2.1 else 1.4)
+	local root = AnimationController.HitZombie(hit)
+	if root then
+		flash(root)
+	end
+	if stun then
+		stunMark(hit, stun)
+	end
+end
+
+-- Zumbi acertou o robô (o instante vem da animação, no cliente).
+local function zombieStrike(_root: BasePart, kind: string, hit: Vector3, facing: CFrame, scale: number)
+	local now = os.clock()
+	if kind == "Tank" or kind == "Boss" then
+		-- pancada dos grandes: poeira, pedras e uma onda curta no chão
+		local ground = Vector3.new(hit.X, hit.Y - 0.62 * 5 * scale + 0.4, hit.Z)
+		shockwave(ground, 1, 3.6 * scale, Color3.fromRGB(230, 90, 60), 0.3)
+		puff(ground + Vector3.new(0, 0.5, 0), Color3.fromRGB(140, 125, 105), 3, 2.5 * scale, 2)
+		debris(ground, 4, Color3.fromRGB(110, 100, 90), Enum.Material.Slate, 18)
+		impactStar(hit, Color3.fromRGB(255, 190, 120), 1.5 * scale)
+		sparks(hit, Color3.fromRGB(255, 170, 80), 12, true)
+		if now - lastClawSound > 0.2 then
+			lastClawSound = now
+			Sound.PlayAt("HeavyHit", hit)
+		end
+		if kind == "Boss" then
+			local d = distanceToPlayer(hit)
+			if d < 50 then
+				shake(1.1 * (1 - d / 50), 0.3)
+			end
+		end
+		return
+	end
+	-- garras: três riscos paralelos rasgando na diagonal + faíscas do metal
+	local tilt = (if math.random() < 0.5 then -1 else 1) * (0.5 + math.random() * 0.3)
+	local length = 2.3 * scale
+	for i = -1, 1 do
+		local at = facing * CFrame.Angles(0, 0, tilt) * CFrame.new(i * 0.38 * scale, 0.35 * length, 0)
+		local streak = neon(Vector3.new(0.1, length * 0.5, 0.1), at, Color3.fromRGB(255, 245, 225))
+		streak.Transparency = 0.05
+		fadeOut(streak, 0.2, {
+			CFrame = at * CFrame.new(0, -0.6 * length, 0),
+			Size = Vector3.new(0.04, length * 1.25, 0.04),
+		})
+	end
+	sparks(hit, Color3.fromRGB(255, 180, 90), 6, true)
+	if now - lastClawSound > 0.22 then
+		lastClawSound = now
+		Sound.PlayAt("Swing", hit)
+	end
+end
+
 local function draw(entry: any)
 	if entry.t then
 		event(entry)
@@ -284,55 +565,47 @@ local function draw(entry: any)
 
 	-- Animação do golpe: robô que está na origem, ou o avatar de outro jogador.
 	-- Para o rifle, a animação devolve o ombro e o alcance do cano (de onde sai o tiro).
-	local shoulder: Vector3?, reach = nil, 0
+	local shoulder: Vector3?, reach, variant = nil, 0, 0
 	if entry.u == 0 then
-		shoulder, reach = AnimationController.RobotAttack(origin, entry.p)
+		shoulder, reach, variant = AnimationController.RobotAttack(origin, entry.p)
 	elseif not own then
 		local attacker = Players:GetPlayerByUserId(entry.u)
 		if attacker then
-			AnimationController.AvatarAttack(attacker, entry.p, dir)
+			variant = AnimationController.AvatarAttack(attacker, entry.p, dir)
 			shoulder, reach = AnimationController.AvatarMuzzle(attacker)
 		end
 	end
 
+	local delay = AnimationController.ImpactDelay[entry.p] or 0
 	if not own then
-		-- Som 3D do golpe (robôs e outros jogadores), no lugar de onde ele saiu.
-		Sound.PlayAt(
-			if entry.p == "Line" then "Shot" elseif entry.p == "Circle" then "HeavyHit" else "Swing",
-			origin
-		)
-		local ground = origin + Vector3.new(0, 0.6, 0)
-		local facing = CFrame.lookAt(ground, ground + dir)
+		-- Som 3D (robôs e outros jogadores): o zunido sai com o golpe, a pancada no impacto.
 		if entry.p == "Circle" then
-			local ring = neon(
-				Vector3.new(0.3, 2, 2),
-				CFrame.new(ground) * CFrame.Angles(0, 0, math.rad(90)),
-				color,
-				Enum.PartType.Cylinder
-			)
-			fadeOut(ring, 0.3, { Size = Vector3.new(0.3, entry.r * 2, entry.r * 2) })
-		elseif entry.p == "Line" then
-			FxController.Shot(shoulder or (origin + Vector3.new(0, 2.6, 0)), reach, dir, entry.r, color)
+			task.delay(delay, Sound.PlayAt, "HeavyHit", origin)
 		else
-			-- Leque de 5 lâminas cobrindo o ângulo do corte.
-			local half = math.rad(entry.a / 2)
-			for i = 0, 4 do
-				local angle = -half + (2 * half) * (i / 4)
-				local blade = neon(
-					Vector3.new(0.15, 0.15, entry.r * 0.8),
-					facing * CFrame.Angles(0, angle, 0) * CFrame.new(0, 2, -entry.r * 0.45),
-					color
-				)
-				fadeOut(blade, 0.18)
-			end
+			Sound.PlayAt(if entry.p == "Line" then "Shot" else "Swing", origin)
 		end
+		FxController.Swing(
+			entry.p,
+			origin,
+			dir,
+			entry.r,
+			entry.a or 90,
+			variant,
+			entry.u ~= 0,
+			shoulder,
+			reach
+		)
 	end
 
-	for _, hit in entry.h do
-		sparks(hit, color, 6)
-		if entry.s then
-			stunMark(hit, entry.s)
-		end
+	-- Acertos: esperam a arma chegar.
+	local hits: { Vector3 } = entry.h
+	if #hits > 0 then
+		local heavy, stun = entry.p == "Circle", entry.s
+		task.delay(delay, function()
+			for _, hit in hits do
+				impact(hit, color, heavy, stun)
+			end
+		end)
 	end
 end
 
@@ -358,6 +631,18 @@ function FxController.Start()
 	sparkEmitter.Size =
 		NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
 	sparkEmitter.Parent = sparkPart
+
+	-- Contornos reutilizados para piscar quem levou golpe (o Roblox limita quantos existem).
+	for _ = 1, 6 do
+		local h = Instance.new("Highlight")
+		h.FillColor = Color3.new(1, 1, 1)
+		h.FillTransparency = 1
+		h.OutlineTransparency = 1
+		h.DepthMode = Enum.HighlightDepthMode.Occluded
+		h.Parent = folder
+		table.insert(flashes, h)
+	end
+	AnimationController.OnZombieStrike = zombieStrike
 
 	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("FxEvent") :: RemoteEvent
 	remote.OnClientEvent:Connect(function(batch: { any })

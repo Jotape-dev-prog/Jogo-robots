@@ -700,15 +700,18 @@ function Models.Robot(pad: { [string]: string }, base: CFrame): Model
 	-- Raiz invisível ancorada; o resto é soldado nela para o robô andar com um único CFrame.
 	local root = block(m, "Root", Vector3.new(1, 1, 1), base, Color3.new(), Enum.Material.SmoothPlastic)
 	root.Transparency = 1
-	-- Membros e cabeça ficam em juntas (Motor6D) com o pivô no ombro/quadril/pescoço: o cliente
-	-- anima essas juntas (andar, atacar, respirar) sem custo de rede — ver AnimationController.
+	-- Tronco, membros e cabeça ficam em juntas (Motor6D): o cliente anima essas juntas (andar,
+	-- atacar, respirar) sem custo de rede — ver AnimationController. Hierarquia: raiz → tronco
+	-- (pivô na cintura) → braços e cabeça; as pernas saem direto da raiz (quadril). Girar o tronco
+	-- leva junto os braços, a cabeça e a arma.
 	local limbs: { [string]: BasePart } = {}
-	for _, name in { "ArmL", "ArmR", "LegL", "LegR", "Head" } do
+	for _, name in { "Torso", "ArmL", "ArmR", "LegL", "LegR", "Head" } do
 		local limb = m:FindFirstChild(name)
 		if limb and limb:IsA("BasePart") then
 			limbs[name] = limb
 		end
 	end
+	local body: BasePart = limbs.Torso or root
 	local weaponModel = m:FindFirstChild("Weapon")
 	for _, p in m:GetDescendants() do
 		if p:IsA("BasePart") and p ~= root then
@@ -718,21 +721,31 @@ function Models.Robot(pad: { [string]: string }, base: CFrame): Model
 			if weaponModel and p:IsDescendantOf(weaponModel) then
 				continue -- a arma é presa depois, por Models.AttachWeapon
 			elseif limbs[limbName] == p then
-				-- pivô: topo da peça (ombro/quadril) ou base (pescoço), com a orientação do robô
-				local up = if limbName == "Head" then -p.Size.Y / 2 else p.Size.Y / 2 - 0.25
+				-- pivô: topo da peça (ombro/quadril) ou base (pescoço/cintura), com a orientação do robô
+				local up = if limbName == "Head"
+					then -p.Size.Y / 2
+					elseif limbName == "Torso" then -p.Size.Y / 2 + 0.15
+					else p.Size.Y / 2 - 0.25
 				local pivot = CFrame.new((p.CFrame * CFrame.new(0, up, 0)).Position) * base.Rotation
+				local parent: BasePart = if limbName == "ArmL"
+						or limbName == "ArmR"
+						or limbName == "Head"
+					then body
+					else root
 				local joint = Instance.new("Motor6D")
 				joint.Name = limbName
-				joint.Part0 = root
+				joint.Part0 = parent
 				joint.Part1 = p
-				joint.C0 = root.CFrame:ToObjectSpace(pivot)
+				joint.C0 = parent.CFrame:ToObjectSpace(pivot)
 				joint.C1 = p.CFrame:ToObjectSpace(pivot)
 				joint.Parent = root
 			else
-				-- O olho acompanha a cabeça; o resto fica no corpo.
+				-- O olho acompanha a cabeça; o que fica acima do quadril acompanha o tronco.
 				local anchor: BasePart = root
 				if (p.Name == "Eye" or p.Name == "Bulb" or p.Name == "Halo") and limbs.Head then
 					anchor = limbs.Head
+				elseif base:PointToObjectSpace(p.Position).Y > 2.6 then
+					anchor = body
 				end
 				local weld = Instance.new("WeldConstraint")
 				weld.Part0 = anchor
@@ -783,6 +796,8 @@ local function riggedZombie(kind: string, size: Vector3, cframe: CFrame): BasePa
 	root.Size = size
 	root.CFrame = cframe
 
+	local parts: { [string]: MeshPart } = {}
+	local sides: { [string]: number } = {}
 	for name, template in templates do
 		local offsetValue = template:GetAttribute("Offset")
 		local offset = (if typeof(offsetValue) == "Vector3" then offsetValue else Vector3.zero) * scale
@@ -795,37 +810,40 @@ local function riggedZombie(kind: string, size: Vector3, cframe: CFrame): BasePa
 		p.CanTouch = false
 		p.Size = template.Size * scale
 		p.CFrame = cframe * CFrame.new(offset - Vector3.new(0, size.Y / 2, 0))
+		sides[name] = if offset.X >= 0 then 1 else -1
 		p.Parent = root
-		if name == "Torso" then
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = root
-			weld.Part1 = p
-			weld.Parent = p
+		parts[name] = p
+	end
+	-- Hierarquia: raiz → tronco (pivô na cintura) → braços e cabeça; pernas direto na raiz.
+	local torso = parts.Torso
+	for _, name in ZOMBIE_PARTS do
+		local p = parts[name]
+		-- Pivô: cintura (base do tronco), pescoço (base da cabeça), quadril (topo da perna) ou
+		-- ombro. Braço gerado em "T" (deitado) tem o ombro na ponta de dentro; braço caído, no topo.
+		local pivotLocal: Vector3
+		local side = sides[name]
+		local tPose = false
+		if name == "Head" then
+			pivotLocal = Vector3.new(0, -p.Size.Y / 2, 0)
+		elseif name == "Torso" then
+			pivotLocal = Vector3.new(0, -p.Size.Y / 2 + 0.1 * p.Size.Y, 0)
+		elseif (name == "ArmL" or name == "ArmR") and p.Size.X > p.Size.Y * 1.1 then
+			tPose = true
+			pivotLocal = Vector3.new(-side * (p.Size.X / 2 - 0.1 * p.Size.X), 0, 0)
 		else
-			-- Pivô: pescoço (base da cabeça), quadril (topo da perna) ou ombro. Braço gerado em
-			-- "T" (deitado) tem o ombro na ponta de dentro; braço caído tem o ombro no topo.
-			local pivotLocal: Vector3
-			local side = if offset.X >= 0 then 1 else -1
-			local tPose = false
-			if name == "Head" then
-				pivotLocal = Vector3.new(0, -p.Size.Y / 2, 0)
-			elseif (name == "ArmL" or name == "ArmR") and p.Size.X > p.Size.Y * 1.1 then
-				tPose = true
-				pivotLocal = Vector3.new(-side * (p.Size.X / 2 - 0.1 * p.Size.X), 0, 0)
-			else
-				pivotLocal = Vector3.new(0, p.Size.Y / 2 - 0.1 * p.Size.Y, 0)
-			end
-			local pivot = CFrame.new((p.CFrame * CFrame.new(pivotLocal)).Position) * cframe.Rotation
-			local joint = Instance.new("Motor6D")
-			joint.Name = name
-			joint.Part0 = root
-			joint.Part1 = p
-			joint.C0 = cframe:ToObjectSpace(pivot)
-			joint.C1 = p.CFrame:ToObjectSpace(pivot)
-			joint:SetAttribute("TPose", tPose)
-			joint:SetAttribute("Side", side)
-			joint.Parent = root
+			pivotLocal = Vector3.new(0, p.Size.Y / 2 - 0.1 * p.Size.Y, 0)
 		end
+		local pivot = CFrame.new((p.CFrame * CFrame.new(pivotLocal)).Position) * cframe.Rotation
+		local parent: BasePart = if name == "Head" or name == "ArmL" or name == "ArmR" then torso else root
+		local joint = Instance.new("Motor6D")
+		joint.Name = name
+		joint.Part0 = parent
+		joint.Part1 = p
+		joint.C0 = parent.CFrame:ToObjectSpace(pivot)
+		joint.C1 = p.CFrame:ToObjectSpace(pivot)
+		joint:SetAttribute("TPose", tPose)
+		joint:SetAttribute("Side", side)
+		joint.Parent = root
 	end
 	root:AddTag("ZombieRig")
 	return root

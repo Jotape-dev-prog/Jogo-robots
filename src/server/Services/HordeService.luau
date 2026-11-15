@@ -110,10 +110,11 @@ local function removeZombie(run: Run, index: number, killed: boolean?)
 	z.Dead = true
 	if killed then
 		Fx.Event("k", z.Position, z.Part.Size.Y / 5)
-		-- Morte: tomba para trás e some (o corpo não bloqueia mais nada).
+		-- Morte: o servidor só marca; cada cliente anima o tombo e o corpo some logo depois.
 		local part = z.Part
-		part.CFrame = part.CFrame * CFrame.new(0, -part.Size.Y * 0.6, 0) * CFrame.Angles(math.rad(-80), 0, 0)
-		Debris:AddItem(part, 0.6)
+		part:SetAttribute("Atk", false)
+		part:SetAttribute("Dead", true)
+		Debris:AddItem(part, 0.9)
 	else
 		z.Part:Destroy()
 	end
@@ -413,15 +414,12 @@ local function stepRun(run: Run, dt: number, now: number)
 			table.insert(parts, z.Part)
 			table.insert(
 				frames,
-				-- Andando: inclinado para a frente, gingando. Atacando: investidas rápidas no robô.
+				-- Andando: inclinado para a frente, gingando. Atacando: firme no lugar — o bote e as
+				-- patadas são animados em cada cliente (AnimationController).
 				CFrame.lookAt(center, center + z.Facing)
 					* (
 						if attacking
-							then CFrame.new(0, 0, -math.max(0, math.sin(now * 7 + z.Id)) * 0.8) * CFrame.Angles(
-								-0.15 - math.max(0, math.sin(now * 7 + z.Id)) * 0.45,
-								0,
-								math.sin(now * 3.5 + z.Id) * 0.08
-							)
+							then CFrame.identity
 							else CFrame.Angles(
 								-0.12 + math.sin(phase * 2) * 0.07,
 								math.sin(phase) * 0.1,
@@ -429,6 +427,11 @@ local function stepRun(run: Run, dt: number, now: number)
 							)
 					)
 			)
+		end
+		-- Atordoado: avisa o cliente (só quando muda) para a animação de tonto.
+		local stunned = now < z.StunnedUntil
+		if (z.Part:GetAttribute("Stun") == true) ~= stunned then
+			z.Part:SetAttribute("Stun", stunned)
 		end
 
 		if root and humanoid and humanoid.Health > 0 then
@@ -578,15 +581,17 @@ function HordeService.PlayerAttack(
 	origin: Vector3,
 	dir: Vector3,
 	damage: number
-): (number, number)
+): (number, number, { Vector3 })
 	local run = runs[player]
 	if not run or paused or run.State ~= "Active" then
-		return 0, 0
+		return 0, 0, {}
 	end
 	local now = os.clock()
 	local kills = 0
+	local positions: { Vector3 } = {} -- onde acertou (o cliente desenha o impacto)
 	local hits = Combat.Resolve(weapon, origin, dir, run.Zombies, nil)
 	for _, z in hits do
+		table.insert(positions, z.Position)
 		if damageZombie(run, z, damage, weapon.Stun, now) then
 			kills += 1
 		end
@@ -594,7 +599,7 @@ function HordeService.PlayerAttack(
 	if kills > 0 then
 		sweepDead(run)
 	end
-	return #hits, kills
+	return #hits, kills, positions
 end
 
 -- Rebirth: descarta a horda atual e volta para a horda 1 (intervalo curto antes de começar).

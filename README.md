@@ -68,3 +68,10 @@ As malhas vivem em `ServerStorage.Assets`; se uma faltar, o código monta a vers
   `GripFrac` (onde fica a mão: 0 = ponta de trás, 1 = ponta da frente), `GripUp` (quanto a malha
   sobe em relação à mão) e, nos rifles, `Bore` (altura do cano em fração da altura da malha).
 - Cenário: `Prop_*`, `Tree_*`.
+
+## Animações (cliente)
+
+Robôs, zumbis e golpes do avatar são animados por código em `AnimationController` (juntas
+`Motor6D`), e os efeitos ficam em `FxController`. Para conferir uma pose no Studio, durante o teste
+defina no Workspace o atributo `AnimScrub` (segundos dentro do golpe) e, para a espada, `AnimCombo`
+(0, 1 ou 2): todos os golpes ficam congelados nesse instante. Apague os atributos para voltar ao normal.
