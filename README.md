@@ -68,6 +68,10 @@ As malhas vivem em `ServerStorage.Assets`; se uma faltar, o código monta a vers
   `GripFrac` (onde fica a mão: 0 = ponta de trás, 1 = ponta da frente), `GripUp` (quanto a malha
   sobe em relação à mão) e, nos rifles, `Bore` (altura do cano em fração da altura da malha).
 - Cenário: `Prop_*`, `Tree_*`.
+- Ícones 3D dos cartões de upgrade: `ReplicatedStorage.UiIcons` (`KillValue`, `Luck`, `Grid`, `Rolls`,
+  `Rebirth`, `Arrow`). Sem eles os cartões usam emoji.
+- Itens nos pedestais da roleta: o servidor copia as malhas de `ServerStorage.Assets` para
+  `ReplicatedStorage.ItemModels` ao iniciar (o cliente não enxerga o ServerStorage).
 
 ## Animações (cliente)
 

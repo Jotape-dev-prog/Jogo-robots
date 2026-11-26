@@ -14,6 +14,8 @@ local FxController = require(script.FxController)
 local AmbientController = require(script.AmbientController)
 local AnimationController = require(script.AnimationController)
 local RunController = require(script.RunController)
+local RollStation = require(script.RollStation)
+local BaseBoards = require(script.BaseBoards)
 
 local Windows = script.Windows
 local Roll = require(Windows.Roll)
@@ -49,9 +51,15 @@ FxController.Start()
 AmbientController.Start()
 AnimationController.Start()
 RunController.Start()
+RollStation.Start()
+BaseBoards.Start(Upgrades.OpenRebirth)
 
--- Painéis da base (máquina da roleta, bancada da forja) abrem a janela correspondente.
+-- Painéis da base: a máquina da roleta gira direto; a bancada da forja e o estande abrem a tela.
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt)
+	if prompt:GetAttribute("Action") == "Roll" then
+		task.spawn(RollStation.Roll)
+		return
+	end
 	local target = prompt:GetAttribute("OpensWindow")
 	local window = if type(target) == "string" then (windows :: any)[target] else nil
 	if window then

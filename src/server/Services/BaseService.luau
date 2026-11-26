@@ -10,7 +10,9 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Grid = require(ReplicatedStorage.Shared.Config.Grid)
+local Economy = require(ReplicatedStorage.Shared.Config.Economy)
 local DataService = require(script.Parent.DataService)
+local BaseDecor = require(script.Parent.Parent.BaseDecor)
 
 local BASE_COUNT = 5
 local BASE_RADIUS = 380 -- distância do centro do mapa
@@ -162,7 +164,7 @@ local function buildPlaceholder(index: number, parent: Instance): Model
 		end
 	end
 
-	-- Máquina da roleta e bancada da forja: o painel abre a tela correspondente no cliente.
+	-- Bancada da forja: o painel abre a tela correspondente no cliente.
 	local function station(name: string, offset: Vector3, color: Color3, label: string, window: string)
 		local body = part({
 			Name = name,
@@ -195,10 +197,12 @@ local function buildPlaceholder(index: number, parent: Instance): Model
 		prompt:SetAttribute("OpensWindow", window)
 		prompt.Parent = body
 	end
-	station("RollMachine", Vector3.new(-18, 1, -45), Color3.fromRGB(255, 170, 40), "Roleta", "Roll")
+	-- Roleta (pedestais + máquina + painel) à esquerda; painéis de upgrade na cerca da direita.
+	BaseDecor.RollArea(model, frame)
+	BaseDecor.UpgradeBoards(model, frame)
 	station(
 		"ForgeBench",
-		Vector3.new(18, 1, -45),
+		Vector3.new(18, 1, -33), -- mais para a frente: atrás dela ficam os painéis de upgrade
 		Color3.fromRGB(170, 90, 255),
 		"Forja e Inventário",
 		"Inventory"
@@ -398,12 +402,58 @@ local function teleportToBase(player: Player, character: Model)
 	end
 end
 
+local function rollArea(player: Player): Instance?
+	local base = playerBase[player]
+	return if base then base.Model:FindFirstChild("RollArea") else nil
+end
+
+-- Pedestais acesos na roleta = giros por vez do jogador.
+function BaseService.SetRollCells(player: Player, cells: number)
+	local area = rollArea(player)
+	if area then
+		area:SetAttribute("Cells", cells)
+	end
+end
+
+-- Põe o resultado de um giro nos pedestais (todos os jogadores veem; o cliente anima a revelação).
+function BaseService.ShowRoll(player: Player, results: { any })
+	local area = rollArea(player)
+	if not area then
+		return
+	end
+	for i = 1, BaseDecor.PedestalCount do
+		local pedestal = area:FindFirstChild(`Pedestal{i}`)
+		local result = results[i]
+		if pedestal then
+			pedestal:SetAttribute("Item", if result then result.Key else "")
+			pedestal:SetAttribute("Sold", if result then result.Sold == true else false)
+		end
+	end
+	area:SetAttribute("RollId", (area:GetAttribute("RollId") or 0) + 1)
+end
+
+local function clearRollArea(base: Base)
+	local area = base.Model:FindFirstChild("RollArea")
+	if not area then
+		return
+	end
+	for _, pedestal in area:GetChildren() do
+		if pedestal:GetAttribute("Index") then
+			pedestal:SetAttribute("Item", "")
+			pedestal:SetAttribute("Sold", false)
+		end
+	end
+	area:SetAttribute("Cells", 1)
+end
+
 local function assign(player: Player)
 	for i, base in bases do
 		if owners[i] == nil then
 			owners[i] = player
 			playerBase[player] = base
 			base.Model:SetAttribute("OwnerUserId", player.UserId)
+			local data = DataService.Get(player)
+			BaseService.SetRollCells(player, Economy.RollCells(if data then data.Upgrades.Rolls else 0))
 			if player.Character then
 				task.spawn(teleportToBase, player, player.Character)
 			end
@@ -418,11 +468,13 @@ local function release(player: Player)
 	if base then
 		owners[base.Index] = nil
 		base.Model:SetAttribute("OwnerUserId", nil)
+		clearRollArea(base)
 		playerBase[player] = nil
 	end
 end
 
 function BaseService.Start()
+	BaseDecor.PublishItemModels()
 	local container = workspace:FindFirstChild("Bases")
 	if not container then
 		container = Instance.new("Folder")

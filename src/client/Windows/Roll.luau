@@ -1,6 +1,10 @@
 --!strict
--- Janela da roleta: chances por tier (já com sorte), giro x1 / máximo, Auto-Fundir, Auto-Vender e resultados.
--- As chances exibidas vêm da mesma fórmula do servidor (Rarity.Odds), exigência para caixas pagas.
+-- Janela da roleta (botão "Roleta" do menu), no mesmo estilo dos painéis da base:
+--   • à esquerda, as chances por raridade (já com sorte) — a mesma fórmula do servidor
+--     (Rarity.Odds), exigência para caixas pagas;
+--   • no meio, os botões de girar e as opções (Auto-Fundir, Auto-Vender, animação);
+--   • à direita, os itens do último giro em cartões na cor da raridade.
+-- O giro também aparece nos pedestais da base (RollStation), para quem estiver por perto.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -11,6 +15,7 @@ local Economy = require(Shared.Config.Economy)
 local Items = require(Shared.Config.Items)
 
 local Ui = require(script.Parent.Parent.Ui)
+local Cards = require(script.Parent.Parent.Cards)
 local State = require(script.Parent.Parent.State)
 local Sound = require(script.Parent.Parent.SoundController)
 local FxController = require(script.Parent.Parent.FxController)
@@ -20,17 +25,20 @@ local T = Ui.Theme
 local Roll = {}
 
 local resultsArea: ScrollingFrame
-local oddsList: Frame
+local oddsPanel: Frame
 local controls: Frame
 local spinning = false
 local skipAnimation = false
+local lastSignature = ""
 
 local function luck(data: any): number
 	return 1 + (data.Upgrades.Luck or 0) * Economy.Upgrades.Luck.PerLevel
 end
 
-local function maxRolls(data: any): number
-	return math.min(1 + (data.Upgrades.Rolls or 0), Economy.MaxSimultaneousRolls)
+-- Cor de fundo de um cartão de raridade (degradê do tom claro para o escuro).
+local function tierColors(tier: number): { Color3 }
+	local c = Rarity.Get(tier).Color
+	return { c:Lerp(Color3.new(1, 1, 1), 0.25), c:Lerp(Color3.new(0, 0, 0), 0.35) }
 end
 
 local function showResults(results: { any }, fused: number)
@@ -40,30 +48,29 @@ local function showResults(results: { any }, fused: number)
 	end)
 	for i, r in results do
 		local tier = Rarity.Get(r.Tier)
-		local tile = Ui.Frame(resultsArea, UDim2.fromOffset(122, 92), T.Panel)
+		local tile = Cards.Shell(resultsArea, tierColors(r.Tier), UDim2.fromOffset(120, 96))
 		tile.LayoutOrder = i
-		Ui.Corner(tile, 10)
-		Ui.Stroke(tile, tier.Color, if r.Tier >= 5 then 4 else 2)
-		Ui.Padding(tile, 6)
-		Ui.Label(tile, tier.Name, UDim2.new(1, 0, 0, 22), {
-			TextColor3 = tier.Color,
-			Font = T.Font,
-			TextXAlignment = Enum.TextXAlignment.Center,
-		})
 		local name = Items.DisplayName(r.Key):gsub(" " .. tier.Name, "")
-		Ui.Label(tile, name, UDim2.new(1, 0, 0, 30), {
-			Position = UDim2.fromOffset(0, 24),
-			TextXAlignment = Enum.TextXAlignment.Center,
-		})
-		if r.Sold then
-			Ui.Label(tile, "vendido", UDim2.new(1, 0, 0, 18), {
-				Position = UDim2.fromOffset(0, 58),
-				TextColor3 = T.TextDim,
-				TextXAlignment = Enum.TextXAlignment.Center,
-			})
-		end
-		tile.BackgroundTransparency = 1
-		TweenService:Create(tile, TweenInfo.new(0.25), { BackgroundTransparency = 0 }):Play()
+		Cards.Text(tile, tier.Name, UDim2.fromScale(0.9, 0.26), UDim2.fromScale(0.05, 0.08))
+		Cards.Text(tile, name, UDim2.fromScale(0.9, 0.3), UDim2.fromScale(0.05, 0.36))
+		Cards.Text(
+			tile,
+			if r.Sold
+				then `vendido +{Cards.Money(Economy.SellValue(r.Tier))}`
+				else Cards.Money(Economy.SellValue(r.Tier)),
+			UDim2.fromScale(0.9, 0.2),
+			UDim2.fromScale(0.05, 0.72),
+			{ TextColor3 = if r.Sold then Color3.fromRGB(255, 200, 120) else Color3.fromRGB(170, 255, 130) }
+		)
+		-- entra com um "pop"
+		local scale = Instance.new("UIScale")
+		scale.Scale = 0.4
+		scale.Parent = tile
+		TweenService:Create(
+			scale,
+			TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out, 0, false, (i - 1) * 0.05),
+			{ Scale = 1 }
+		):Play()
 	end
 	if fused > 0 then
 		Ui.Toast(`Auto-Fundir: {fused} fusões`, T.Good)
@@ -84,12 +91,9 @@ local function doRoll(count: number)
 	if not skipAnimation then
 		-- Suspense curto: pisca cores de tiers aleatórios antes de revelar.
 		Ui.Clear(resultsArea)
-		local flash = Ui.Label(resultsArea, "Girando...", UDim2.fromOffset(300, 60), {
-			Font = T.Font,
-			TextXAlignment = Enum.TextXAlignment.Center,
-		})
+		local flash = Cards.Text(resultsArea, "GIRANDO...", UDim2.fromOffset(250, 60), UDim2.new())
 		for _ = 1, 6 do
-			flash.TextColor3 = Rarity.Get(math.random(1, 6)).Color
+			flash.TextColor3 = Rarity.Get(math.random(1, 7)).Color
 			task.wait(0.08)
 		end
 	end
@@ -107,91 +111,172 @@ local function doRoll(count: number)
 	end
 end
 
-local function refresh()
-	local data = State.Data
-	if not data then
-		return
-	end
-	Ui.Clear(oddsList)
-	local l = luck(data)
-	Ui.Label(oddsList, `<b>Chances</b>  (sorte x{string.format("%.1f", l)})`, UDim2.new(1, 0, 0, 24), {
-		TextColor3 = T.Accent,
-	}).LayoutOrder =
-		0
-	for i, odd in Rarity.Odds(l) do
+local function drawOdds(data: any)
+	Ui.Clear(oddsPanel)
+	local card = Cards.Shell(oddsPanel, Cards.Palette.Purple, UDim2.fromScale(1, 1))
+	Cards.Text(card, "Chances", UDim2.fromScale(0.9, 0.08), UDim2.fromScale(0.05, 0.025))
+	Cards.Text(
+		card,
+		`sorte x{string.format("%.1f", luck(data))}`,
+		UDim2.fromScale(0.9, 0.055),
+		UDim2.fromScale(0.05, 0.105),
+		{ TextColor3 = Color3.fromRGB(170, 255, 130) }
+	)
+	local odds = Rarity.Odds(luck(data))
+	local rowHeight = 0.074
+	for i, odd in odds do
 		local tier = Rarity.Get(i)
+		local top = 0.175 + (i - 1) * rowHeight
+		local row = Instance.new("Frame")
+		row.BackgroundColor3 = Color3.fromRGB(30, 22, 50)
+		row.BackgroundTransparency = 0.55
+		row.Size = UDim2.fromScale(0.9, rowHeight - 0.01)
+		row.Position = UDim2.fromScale(0.05, top)
+		local rowCorner = Instance.new("UICorner")
+		rowCorner.CornerRadius = UDim.new(0.3, 0)
+		rowCorner.Parent = row
+		row.Parent = card
+		Cards.Text(row, tier.Name, UDim2.fromScale(0.58, 0.8), UDim2.fromScale(0.04, 0.1), {
+			TextColor3 = tier.Color,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			StrokeThickness = 2,
+		})
 		local text = if odd >= 0.1 then string.format("%.2f%%", odd) else string.format("%.4f%%", odd)
-		local row = Ui.Label(oddsList, `<font color="{Ui.Hex(tier.Color)}">{tier.Name}</font>   {text}`)
-		row.LayoutOrder = i
+		Cards.Text(row, text, UDim2.fromScale(0.38, 0.7), UDim2.fromScale(0.58, 0.15), {
+			TextXAlignment = Enum.TextXAlignment.Right,
+			StrokeThickness = 2,
+		})
 	end
-	Ui.Label(oddsList, "80% peças • 20% armas", UDim2.new(1, 0, 0, 20), { TextColor3 = T.TextDim }).LayoutOrder =
-		20
+	Cards.Text(
+		card,
+		"80% peças • 20% armas",
+		UDim2.fromScale(0.9, 0.05),
+		UDim2.fromScale(0.05, 0.84 + 0.03),
+		{
+			TextColor3 = Color3.fromRGB(230, 215, 255),
+			StrokeThickness = 1.5,
+		}
+	)
+end
 
+-- Botão de opção (liga/desliga) no estilo dos cartões.
+local function toggle(parent: Instance, text: string, on: boolean, top: number, onClick: () -> ())
+	local button = Cards.PriceButton(
+		parent,
+		text,
+		if on then "buy" else "max",
+		UDim2.fromScale(0.9, 0.11),
+		UDim2.fromScale(0.95, top + 0.11),
+		onClick
+	)
+	return button
+end
+
+local function drawControls(data: any)
 	Ui.Clear(controls)
-	local n = maxRolls(data)
-	Ui.Button(controls, `Girar x1\n({Economy.RollCost})`, T.Accent, function()
-		task.spawn(doRoll, 1)
-	end, UDim2.fromOffset(150, 56), data.Cash >= Economy.RollCost).LayoutOrder =
-		1
-	if n > 1 then
-		Ui.Button(controls, `Girar x{n}\n({Ui.FormatNumber(n * Economy.RollCost)})`, T.Accent, function()
-			task.spawn(doRoll, n)
-		end, UDim2.fromOffset(150, 56), data.Cash >= n * Economy.RollCost).LayoutOrder =
-			2
+	local cells = Economy.RollCells(data.Upgrades.Rolls)
+	local card = Cards.Shell(controls, Cards.Palette.Red, UDim2.fromScale(1, 1))
+	Cards.Icon(card, "Rolls", "🎲", UDim2.fromScale(0.5, 0.2), UDim2.fromScale(0.25, 0.02))
+	-- Girar 1 e girar todos os pedestais
+	local one = Economy.RollCost
+	Cards.PriceButton(
+		card,
+		`Girar x1  {Cards.Money(one)}`,
+		if data.Cash >= one then "buy" else "off",
+		UDim2.fromScale(0.9, 0.13),
+		UDim2.fromScale(0.95, 0.37),
+		function()
+			task.spawn(doRoll, 1)
+		end
+	)
+	if cells > 1 then
+		local all = cells * Economy.RollCost
+		Cards.PriceButton(
+			card,
+			`Girar x{cells}  {Cards.Money(all)}`,
+			if data.Cash >= all then "buy" else "off",
+			UDim2.fromScale(0.9, 0.13),
+			UDim2.fromScale(0.95, 0.52),
+			function()
+				task.spawn(doRoll, cells)
+			end
+		)
 	end
 	local s = data.Settings
-	Ui.Button(
-		controls,
-		if s.AutoFuse then "Auto-Fundir: ON" else "Auto-Fundir: OFF",
-		if s.AutoFuse then T.Good else T.PanelLight,
-		function()
-			State.Call("SetAutoSettings", not s.AutoFuse, s.AutoSellBelowTier)
-		end,
-		UDim2.fromOffset(150, 40)
-	).LayoutOrder =
-		3
+	toggle(card, if s.AutoFuse then "Auto-Fundir: ON" else "Auto-Fundir: OFF", s.AutoFuse, 0.55, function()
+		State.Call("SetAutoSettings", not s.AutoFuse, s.AutoSellBelowTier)
+	end)
 	local sellText = if s.AutoSellBelowTier == 0
 		then "Auto-Vender: OFF"
-		else `Vende abaixo de {Rarity.Get(s.AutoSellBelowTier).Name}`
-	Ui.Button(controls, sellText, if s.AutoSellBelowTier > 0 then T.Bad else T.PanelLight, function()
+		else `Vende < {Rarity.Get(s.AutoSellBelowTier).Name}`
+	toggle(card, sellText, s.AutoSellBelowTier > 0, 0.68, function()
 		-- 0 (desligado) → 2 (vende Comum) → 3 → 4 → 0
 		local nextValue = if s.AutoSellBelowTier >= 4
 			then 0
 			elseif s.AutoSellBelowTier == 0 then 2
 			else s.AutoSellBelowTier + 1
 		State.Call("SetAutoSettings", s.AutoFuse, nextValue)
-	end, UDim2.fromOffset(150, 40)).LayoutOrder =
-		4
-	Ui.Button(
-		controls,
+	end)
+	toggle(
+		card,
 		if skipAnimation then "Animação: OFF" else "Animação: ON",
-		T.PanelLight,
+		not skipAnimation,
+		0.81,
 		function()
 			skipAnimation = not skipAnimation
-			refresh()
-		end,
-		UDim2.fromOffset(150, 34)
-	).LayoutOrder =
-		5
+			lastSignature = ""
+			drawControls(data)
+		end
+	)
+end
+
+-- Só redesenha quando algo que aparece muda (o dinheiro muda a cada abate).
+local function signature(data: any): string
+	local cells = Economy.RollCells(data.Upgrades.Rolls)
+	return table.concat({
+		tostring(data.Upgrades.Luck or 0),
+		tostring(cells),
+		tostring(data.Cash >= Economy.RollCost),
+		tostring(data.Cash >= cells * Economy.RollCost),
+		tostring(data.Settings.AutoFuse),
+		tostring(data.Settings.AutoSellBelowTier),
+		tostring(skipAnimation),
+	}, "|")
+end
+
+local function refresh(force: boolean?)
+	local data = State.Data
+	if not data then
+		return
+	end
+	local sig = signature(data)
+	if not force and sig == lastSignature then
+		return
+	end
+	lastSignature = sig
+	drawOdds(data)
+	drawControls(data)
 end
 
 function Roll.Create(): Ui.Window
-	local window = Ui.Window("Roll", "🎰 Roleta", Vector2.new(720, 440))
+	local window = Ui.Window("Roll", "🎰 Roleta", Vector2.new(740, 460))
 	local body = window.Body
 
-	oddsList = Ui.Frame(body, UDim2.new(0, 230, 1, 0), T.Panel)
-	Ui.Corner(oddsList, 10)
-	Ui.Padding(oddsList, 10)
-	Ui.ListLayout(oddsList, false, 2)
+	oddsPanel = Ui.Frame(body, UDim2.new(0, 230, 1, 0), T.Background, 1)
 
-	controls = Ui.Frame(body, UDim2.new(0, 160, 1, 0), T.Background, 1)
-	controls.Position = UDim2.fromOffset(240, 0)
-	Ui.ListLayout(controls, false, 8)
+	controls = Ui.Frame(body, UDim2.new(0, 200, 1, 0), T.Background, 1)
+	controls.Position = UDim2.fromOffset(242, 0)
 
-	resultsArea = Ui.Grid(body, UDim2.new(1, -420, 1, 0), UDim2.fromOffset(122, 92), 8)
-	resultsArea.Position = UDim2.fromOffset(410, 0)
+	resultsArea = Ui.Grid(body, UDim2.new(1, -460, 1, 0), UDim2.fromOffset(120, 96), 10)
+	resultsArea.Position = UDim2.fromOffset(456, 0)
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 6)
+	pad.PaddingLeft = UDim.new(0, 6)
+	pad.Parent = resultsArea
 
-	window.OnOpen(refresh)
+	window.OnOpen(function()
+		refresh(true)
+	end)
 	State.OnChange(function()
 		if window.IsOpen() then
 			refresh()

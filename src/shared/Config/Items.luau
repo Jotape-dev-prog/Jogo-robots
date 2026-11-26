@@ -104,6 +104,19 @@ function Items.Parse(key: any): ParsedItem?
 	return nil
 end
 
+-- Chance de sair exatamente este item num giro sem sorte (tier × tipo), de 0 a 1.
+function Items.RollChance(key: string): number
+	local item = Items.Parse(key)
+	if not item then
+		return 0
+	end
+	local tierChance = Rarity.Odds(1)[item.Tier] / 100
+	local kindChance = if item.Kind == "Weapon"
+		then Items.WeaponRollChance / #Items.WeaponTypes
+		else (1 - Items.WeaponRollChance) / #Items.PartSlots
+	return tierChance * kindChance
+end
+
 function Items.DisplayName(key: string): string
 	local item = Items.Parse(key)
 	if not item then

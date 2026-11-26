@@ -18,6 +18,7 @@ local RobotService = require(script.Parent.RobotService)
 local HordeService = require(script.Parent.HordeService)
 local FactoryService = require(script.Parent.FactoryService)
 local InventoryService = require(script.Parent.InventoryService)
+local BaseService = require(script.Parent.BaseService)
 
 local RebirthService = {}
 
@@ -46,6 +47,7 @@ local function handleRebirth(player: Player): RemoteGuard.Result
 		upgrades[name] = 0
 	end
 	DataService.Set(player, { "Upgrades" }, upgrades)
+	BaseService.SetRollCells(player, Economy.RollCells(0))
 
 	-- Robôs fora das colunas iniciais voltam para o inventário (as peças continuam suas).
 	local startColumns = Grid.Columns(0)

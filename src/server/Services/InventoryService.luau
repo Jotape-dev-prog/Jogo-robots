@@ -16,6 +16,7 @@ local RobotService = require(script.Parent.RobotService)
 local AvatarService = require(script.Parent.AvatarService)
 local FactoryService = require(script.Parent.FactoryService)
 local Buffs = require(script.Parent.Parent.Buffs)
+local BaseService = require(script.Parent.BaseService)
 
 local rng = Random.new()
 local globalLuckMultiplier = 1 -- eventos globais (ex.: 5x sorte) alteram isto
@@ -146,6 +147,7 @@ local function handleRoll(player: Player, count: any): RemoteGuard.Result
 	DataService.Increment(player, { "Stats", "Rolls" }, count)
 
 	local fused = if data.Settings.AutoFuse then autoFuse(player) else 0
+	BaseService.ShowRoll(player, results)
 	return { Ok = true, Results = results, Fused = fused }
 end
 
@@ -377,6 +379,8 @@ local function handleBuyUpgrade(player: Player, name: any): RemoteGuard.Result
 	DataService.Set(player, { "Upgrades", name }, level + 1)
 	if name == "Grid" then
 		RobotService.RefreshAll(player)
+	elseif name == "Rolls" then
+		BaseService.SetRollCells(player, Economy.RollCells(level + 1))
 	end
 	return { Ok = true, Level = level + 1 }
 end

@@ -1,14 +1,15 @@
 --!strict
--- Upgrades base (valor por abate, giros simultâneos, sorte, colunas do grid) e o Rebirth,
--- com confirmação mostrando exatamente o que se perde, o que fica e o que se ganha.
+-- Upgrades base (valor por abate, sorte, vagas de robô, giros por vez) e o Rebirth, com os mesmos
+-- cartões dos painéis da base (Cards), e a confirmação do Rebirth mostrando exatamente o que se
+-- perde, o que fica e o que se ganha.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Economy = require(ReplicatedStorage.Shared.Config.Economy)
-local Grid = require(ReplicatedStorage.Shared.Config.Grid)
 local Rarity = require(ReplicatedStorage.Shared.Config.Rarity)
 
 local Ui = require(script.Parent.Parent.Ui)
+local Cards = require(script.Parent.Parent.Cards)
 local State = require(script.Parent.Parent.State)
 local Sound = require(script.Parent.Parent.SoundController)
 local FxController = require(script.Parent.Parent.FxController)
@@ -17,39 +18,8 @@ local T = Ui.Theme
 
 local Upgrades = {}
 
-local DEFS = {
-	{
-		Name = "KillValue",
-		Title = "💀 Valor por abate",
-		Effect = function(l: number)
-			return `+{l * 10}% dinheiro por zumbi`
-		end,
-	},
-	{
-		Name = "Rolls",
-		Title = "🎰 Giros simultâneos",
-		Effect = function(l: number)
-			return `{1 + l} giros por vez`
-		end,
-	},
-	{
-		Name = "Luck",
-		Title = "🍀 Sorte",
-		Effect = function(l: number)
-			return string.format("sorte x%.1f", 1 + l * 0.1)
-		end,
-	},
-	{
-		Name = "Grid",
-		Title = "🗺 Colunas do grid",
-		Effect = function(l: number)
-			local columns = Grid.Columns(l)
-			return `{columns} colunas ({columns * #Grid.Rows} robôs)`
-		end,
-	},
-}
-
-local list: ScrollingFrame
+local ORDER = { "KillValue", "Luck", "Grid", "Rolls" }
+local list: Frame
 local confirm: Frame
 
 local function doRebirth()
@@ -109,33 +79,46 @@ end
 
 local function rebirthCard(data: any)
 	local wave, cost = Economy.RebirthRequirement(data.Rebirths)
-	local ready = data.Horde.Highest >= wave and data.Cash >= cost
-	local card = Ui.Frame(list, UDim2.new(1, -10, 0, 84), Color3.fromRGB(60, 40, 30))
-	card.LayoutOrder = 0
-	Ui.Corner(card, 10)
-	Ui.Stroke(card, T.Accent, 2)
-	Ui.Padding(card, 10)
-	Ui.Label(
-		card,
-		`<b>♻ Rebirth</b>  <font color="#aaa08f">feitos: {data.Rebirths} • dinheiro x{string.format(
-			"%.1f",
-			Economy.CashMultiplier(data.Rebirths)
-		)}</font>`,
-		UDim2.new(1, -190, 0, 24)
-	)
 	local waveOk = data.Horde.Highest >= wave
-	local cashOk = data.Cash >= cost
-	Ui.Label(
+	local ready = waveOk and data.Cash >= cost
+	local card = Cards.Shell(list, Cards.Palette.Green, UDim2.new(1, 0, 0, 112))
+	Cards.Icon(card, "Rebirth", "♻", UDim2.fromScale(0.16, 0.86), UDim2.fromScale(0.015, 0.07))
+	Cards.Text(
 		card,
-		`{if waveOk then "✅" else "❌"} Horda {wave}   {if cashOk then "✅" else "❌"} {Ui.FormatNumber(
-			cost
-		)} de dinheiro`,
-		UDim2.new(1, -190, 0, 22),
-		{ Position = UDim2.fromOffset(0, 28), TextColor3 = T.TextDim }
+		`Rebirth  <font color="#E8FFD0">(feitos: {data.Rebirths})</font>`,
+		UDim2.fromScale(0.5, 0.3),
+		UDim2.fromScale(0.19, 0.08),
+		{
+			TextXAlignment = Enum.TextXAlignment.Left,
+		}
 	)
-	local button = Ui.Button(card, "Rebirth…", T.Accent, showConfirm, UDim2.fromOffset(170, 50), ready)
-	button.AnchorPoint = Vector2.new(1, 0.5)
-	button.Position = UDim2.new(1, 0, 0.5, 0)
+	Cards.Text(
+		card,
+		`Dinheiro x{string.format("%.1f", Economy.CashMultiplier(data.Rebirths))} <font color="{Cards.NextColor}">&gt; x{string.format(
+			"%.1f",
+			Economy.CashMultiplier(data.Rebirths + 1)
+		)}</font>`,
+		UDim2.fromScale(0.5, 0.26),
+		UDim2.fromScale(0.19, 0.4),
+		{ TextXAlignment = Enum.TextXAlignment.Left }
+	)
+	Cards.Text(
+		card,
+		if waveOk
+			then `Horda {wave} <font color="{Cards.NextColor}">✔</font>`
+			else `Horda {wave} <font color="#FF6A5A">✖</font> (recorde {data.Horde.Highest})`,
+		UDim2.fromScale(0.5, 0.2),
+		UDim2.fromScale(0.19, 0.7),
+		{ TextXAlignment = Enum.TextXAlignment.Left }
+	)
+	Cards.PriceButton(
+		card,
+		`Rebirth {Cards.Money(cost)}`,
+		if ready then "buy" else "off",
+		UDim2.fromScale(0.3, 0.5),
+		UDim2.fromScale(0.975, 0.75),
+		showConfirm
+	)
 end
 
 local lastSignature = ""
@@ -147,9 +130,9 @@ local function signature(data: any): string
 	local wave, cost = Economy.RebirthRequirement(data.Rebirths)
 	table.insert(parts, tostring(data.Horde.Highest >= wave))
 	table.insert(parts, tostring(data.Cash >= cost))
-	for _, def in DEFS do
-		local level = data.Upgrades[def.Name] or 0
-		local upgradeCost = Economy.UpgradeCost(def.Name, level)
+	for _, name in ORDER do
+		local level = data.Upgrades[name] or 0
+		local upgradeCost = Economy.UpgradeCost(name, level)
 		table.insert(parts, `{level}:{upgradeCost ~= nil and data.Cash >= (upgradeCost or 0)}`)
 	end
 	return table.concat(parts, "|")
@@ -167,49 +150,40 @@ local function refresh(force: boolean?)
 	lastSignature = sig
 	Ui.Clear(list)
 	rebirthCard(data)
-	for i, def in DEFS do
-		local level = data.Upgrades[def.Name] or 0
-		local max = (Economy.Upgrades :: any)[def.Name].Max
-		local cost = Economy.UpgradeCost(def.Name, level)
-		local card = Ui.Frame(list, UDim2.new(1, -10, 0, 70), T.Panel)
-		card.LayoutOrder = i
-		Ui.Corner(card, 10)
-		Ui.Padding(card, 10)
-		Ui.Label(
-			card,
-			`<b>{def.Title}</b>  <font color="#aaa08f">nível {level}/{max}</font>`,
-			UDim2.new(1, -190, 0, 24)
-		)
-		local nextText = if cost
-			then `{def.Effect(level)}  →  <font color="#7fd08f">{def.Effect(level + 1)}</font>`
-			else def.Effect(level)
-		Ui.Label(
-			card,
-			nextText,
-			UDim2.new(1, -190, 0, 22),
-			{ Position = UDim2.fromOffset(0, 26), TextColor3 = T.TextDim }
-		)
-		local button = Ui.Button(
-			card,
-			if cost then `Comprar\n{Ui.FormatNumber(cost)}` else "MÁXIMO",
-			T.Purple,
+	-- 2×2 cartões de upgrade embaixo do Rebirth
+	local gap = 12
+	for i, name in ORDER do
+		local column, row = (i - 1) % 2, (i - 1) // 2
+		Cards.Upgrade(
+			list,
+			Cards.Upgrades[name],
+			data,
+			UDim2.new(0.5, -gap / 2, 0, 128),
+			UDim2.new(column * 0.5, column * gap / 2, 0, 112 + gap + row * (128 + gap)),
 			function()
-				local r = State.Call("BuyUpgrade", def.Name)
+				local r = State.Call("BuyUpgrade", name)
 				if r and r.Ok then
 					Sound.Play("Build")
 				end
-			end,
-			UDim2.fromOffset(170, 50),
-			cost ~= nil and data.Cash >= (cost or 0)
+			end
 		)
-		button.AnchorPoint = Vector2.new(1, 0.5)
-		button.Position = UDim2.new(1, 0, 0.5, 0)
+	end
+end
+
+local windowRef: Ui.Window? = nil
+
+-- Painel do Rebirth na base: abre a janela já com a confirmação.
+function Upgrades.OpenRebirth()
+	if windowRef then
+		windowRef.Open()
+		showConfirm()
 	end
 end
 
 function Upgrades.Create(): Ui.Window
-	local window = Ui.Window("Upgrades", "⬆ Upgrades e Rebirth", Vector2.new(620, 470))
-	list = Ui.Scroll(window.Body, UDim2.fromScale(1, 1), 8)
+	local window = Ui.Window("Upgrades", "⬆ Upgrades e Rebirth", Vector2.new(640, 470))
+	windowRef = window
+	list = Ui.Frame(window.Body, UDim2.fromScale(1, 1), T.Background, 1)
 	confirm = Ui.Frame(window.Body, UDim2.new(1, 0, 0, 270), T.Background, 0.02)
 	confirm.AnchorPoint = Vector2.new(0.5, 0.5)
 	confirm.Position = UDim2.fromScale(0.5, 0.5)

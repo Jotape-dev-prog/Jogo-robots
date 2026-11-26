@@ -109,6 +109,11 @@ function Economy.FactoryIncome(lines: { [string]: any }): number
 	return total
 end
 
+-- Giros por vez (= pedestais acesos na roleta) para um nível do upgrade "Rolls".
+function Economy.RollCells(level: number?): number
+	return math.min(1 + (level or 0), Economy.MaxSimultaneousRolls)
+end
+
 function Economy.SellValue(tier: number): number
 	return math.floor(Economy.SellBaseValue * Rarity.Multiplier(tier))
 end
