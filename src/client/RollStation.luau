@@ -1,13 +1,13 @@
 --!strict
 -- Área da roleta (montada pelo servidor em BaseDecor):
---   • O giro é grátis (recarga curta) e põe um item em cada pedestal aceso, com a etiqueta: nome na
+--   • O giro é grátis (dá para girar de novo 0,5 s depois que os itens aparecem) e põe um item em cada pedestal aceso, com a etiqueta: nome na
 --     cor da raridade, raridade, chance ("1 em 2.5K") e o preço de compra. O dono compra o que
 --     quiser (E no pedestal, ou pela janela da Roleta); os itens ficam lá até o próximo giro.
 --     Pedestais além dos "Giros por Vez" ficam apagados com um cadeado.
 --   • A cada giro (atributo RollId), os pedestais acesos embaralham itens e cores por um instante e
 --     depois revelam o resultado com um "pop" e brilho na cor da raridade. Todos veem; só o dono
 --     ouve o som.
---   • Na própria base: a tela da máquina mostra "GIRAR / GRÁTIS", a barra em cima mostra a recarga,
+--   • Na própria base: a tela da máquina mostra "GIRAR / GRÁTIS", a barra em cima mostra quando dá para girar,
 --     e o preço fica vermelho quando o dinheiro não dá.
 
 local Players = game:GetService("Players")
@@ -29,7 +29,7 @@ local FxController = require(script.Parent.FxController)
 local player = Players.LocalPlayer
 
 local MAX_DISTANCE = 150
-local SPIN_SECONDS = 1.15
+local SPIN_SECONDS = Economy.RollSpinSeconds
 local SHUFFLE_EVERY = 0.075
 local POP_SECONDS = 0.35
 local ITEM_SIZE = 2.8 -- maior medida do item em cima do pedestal
@@ -79,7 +79,8 @@ local RollStation = {}
 local areas: { [Instance]: Area } = {}
 local folder: Folder
 local busy = false
-local readyAt = 0 -- quando o próximo giro libera (recarga)
+local readyAt = 0 -- quando o próximo giro libera (0,5 s depois que os itens aparecem)
+local waitingReveal = false -- girou e os itens ainda não apareceram
 local changed = Instance.new("BindableEvent")
 -- Disparado quando os itens dos pedestais da própria base mudam (a janela da Roleta escuta).
 RollStation.Changed = changed.Event
@@ -372,6 +373,10 @@ end
 
 local function reveal(area: Area)
 	area.SpinUntil = 0
+	if area == own then
+		waitingReveal = false
+		readyAt = os.clock() + Economy.RollAgainAfter
+	end
 	local best = 0
 	for _, slot in area.Slots do
 		if not slot.Locked then
@@ -419,15 +424,16 @@ local function refreshMachine()
 	end
 end
 
--- Barra de recarga (chamada a cada frame na própria base).
+-- Barra "pronto para girar" (chamada a cada frame na própria base).
 local lastBarText = ""
 local function updateBar(now: number)
 	if not barFill or not barText then
 		return
 	end
 	local left = math.max(0, readyAt - now)
-	barFill.Size = UDim2.fromScale(1 - left / Economy.RollCooldown, 1)
-	local text = if left <= 0 then "PRONTO! Aperte E" else string.format("Recarregando %.1fs", left)
+	local spinning = waitingReveal or (own ~= nil and own.SpinUntil > 0)
+	barFill.Size = UDim2.fromScale(if spinning then 0 else 1 - left / Economy.RollAgainAfter, 1)
+	local text = if spinning then "GIRANDO..." elseif left <= 0 then "PRONTO! Aperte E" else "..."
 	if text ~= lastBarText then
 		lastBarText = text
 		barText.Text = text
@@ -478,7 +484,7 @@ local function buildMachineGui(area: Area)
 	gui.Parent = player:WaitForChild("PlayerGui")
 	screenGui = gui
 
-	-- Barra verde na faixa acima da tela: recarga do giro
+	-- Barra verde na faixa acima da tela: pronto para girar de novo
 	local barScreen = area.Folder:FindFirstChild("RollBarScreen")
 	if not barScreen or not barScreen:IsA("BasePart") then
 		return
@@ -702,15 +708,20 @@ end
 -- Gira a roleta (grátis). Chamado pelo E na máquina ou pela janela da Roleta.
 function RollStation.Roll()
 	local now = os.clock()
-	if busy or now < readyAt then
+	if busy or waitingReveal or now < readyAt or (own ~= nil and own.SpinUntil > 0) then
 		return
 	end
 	busy = true
-	readyAt = now + Economy.RollCooldown
-	task.delay(SPIN_SECONDS + 0.15, function()
-		busy = false
+	waitingReveal = true
+	local result = State.Call("Roll")
+	busy = false
+	if not (result and result.Ok) then
+		waitingReveal = false -- não girou: libera de novo
+	end
+	-- se a revelação não chegar (rede), não trava a máquina
+	task.delay(SPIN_SECONDS + 2, function()
+		waitingReveal = false
 	end)
-	State.Call("Roll")
 end
 
 -- Compra o item do pedestal `index` da própria base.
@@ -752,8 +763,8 @@ function RollStation.IsSpinning(): boolean
 	return own ~= nil and own.SpinUntil > 0
 end
 
-function RollStation.CooldownLeft(): number
-	return math.max(0, readyAt - os.clock())
+function RollStation.CanRoll(): boolean
+	return not busy and not waitingReveal and os.clock() >= readyAt and not (own ~= nil and own.SpinUntil > 0)
 end
 
 function RollStation.Start()

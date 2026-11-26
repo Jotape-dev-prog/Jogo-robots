@@ -316,7 +316,7 @@ function BaseDecor.RollArea(parent: Instance, frame: CFrame): Folder
 		CanCollide = false,
 	}, area)
 	surfaceText(screen, "GIRAR", Color3.new(1, 1, 1), Color3.fromRGB(14, 14, 18), 60)
-	-- Faixa da barra verde (acima da tela): o cliente mostra a recarga do giro
+	-- Faixa da barra verde (acima da tela): o cliente mostra quando dá para girar de novo
 	part({
 		Name = "RollBarScreen",
 		Size = Vector3.new(3.1, 0.5, 0.1),

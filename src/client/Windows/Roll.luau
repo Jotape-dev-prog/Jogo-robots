@@ -2,7 +2,7 @@
 -- Janela da roleta (botão "Roleta" do menu), no mesmo estilo dos painéis da base:
 --   • à esquerda, as chances por raridade (já com sorte) e o preço de compra de cada tier — a mesma
 --     fórmula do servidor (Rarity.Odds), exigência para caixas pagas;
---   • no meio, o botão de girar (grátis, com recarga) e as opções (Auto-Fundir, animação);
+--   • no meio, o botão de girar (grátis) e as opções (Auto-Fundir, animação);
 --   • à direita, os itens à venda nos pedestais da base, com o botão de comprar.
 -- Girar e comprar aqui é o mesmo que na máquina e nos pedestais da base (RollStation).
 
@@ -288,14 +288,13 @@ function Roll.Create(): Ui.Window
 			refreshOffers()
 		end
 	end)
-	-- Texto do botão de girar mostra a recarga
+	-- Texto do botão de girar: "Girando..." até os itens aparecerem e poder girar de novo
 	task.spawn(function()
 		while true do
 			task.wait(0.1)
 			local label = rollButtonLabel
 			if window.IsOpen() and label and label.Parent then
-				local left = RollStation.CooldownLeft()
-				label.Text = if left > 0 then string.format("Girar (%.1fs)", left) else "Girar (grátis)"
+				label.Text = if RollStation.CanRoll() then "Girar (grátis)" else "Girando..."
 			end
 		end
 	end)

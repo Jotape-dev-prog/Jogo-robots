@@ -1,6 +1,6 @@
 """Precificação das peças e armas (preço de COMPRA nos pedestais da roleta), por tier.
 
-Como funciona a roleta: o giro é grátis (recarga curta) e põe itens nos pedestais, cada um com o
+Como funciona a roleta: o giro é grátis (sem recarga) e põe itens nos pedestais, cada um com o
 preço do seu tier; o jogador compra os que quiser e eles ficam lá até o próximo giro.
 Venda = 60% do preço de compra.
 

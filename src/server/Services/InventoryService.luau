@@ -125,10 +125,11 @@ local nextRoll: { [Player]: number } = {}
 -- Giro grátis: sorteia um item por pedestal aceso e põe nos pedestais com o preço.
 local function handleRoll(player: Player): RemoteGuard.Result
 	local now = os.clock()
-	if now < (nextRoll[player] or 0) - 0.15 then -- folga para o atraso da rede
-		return { Ok = false, Error = "Recarregando", Silent = true }
+	if now < (nextRoll[player] or 0) then
+		return { Ok = false, Error = "Girando", Silent = true }
 	end
-	nextRoll[player] = now + Economy.RollCooldown
+	-- o próximo giro só depois da animação + o tempo para ver os itens (com folga para a rede)
+	nextRoll[player] = now + Economy.RollSpinSeconds + Economy.RollAgainAfter - 0.3
 	local list: { Offer } = {}
 	for _ = 1, InventoryService.MaxRolls(player) do
 		local key = rollOne(player)
@@ -137,7 +138,7 @@ local function handleRoll(player: Player): RemoteGuard.Result
 	offers[player] = list
 	DataService.Increment(player, { "Stats", "Rolls" }, 1)
 	BaseService.ShowRoll(player, list)
-	return { Ok = true, Offers = list, Cooldown = Economy.RollCooldown }
+	return { Ok = true, Offers = list }
 end
 
 -- Compra o item de um pedestal pelo preço do tier.

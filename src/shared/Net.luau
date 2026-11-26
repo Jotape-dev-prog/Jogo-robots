@@ -8,7 +8,7 @@ local RunService = game:GetService("RunService")
 local Net = {}
 
 Net.Functions = {
-	"Roll", -- () gira a roleta (grátis, com recarga): põe itens nos pedestais
+	"Roll", -- () gira a roleta (grátis): põe itens nos pedestais
 	"BuyRollItem", -- (index: number) compra o item do pedestal pelo preço do tier
 	"Fuse", -- (key: string) -> forja 3 → 1
 	"Sell", -- (key: string, amount: number)

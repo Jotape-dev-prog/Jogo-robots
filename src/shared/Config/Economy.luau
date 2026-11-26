@@ -8,8 +8,10 @@ local Economy = {}
 
 Economy.StartingCash = 250
 -- Roleta: o giro é grátis e põe itens nos pedestais, cada um com o preço do tier; o jogador compra os
--- que quiser e eles ficam lá até o próximo giro. A recarga impede girar sem parar.
-Economy.RollCooldown = 3 -- segundos entre giros
+-- que quiser e eles ficam lá até o próximo giro. Sem recarga: dá para girar de novo logo depois
+-- que os itens aparecem.
+Economy.RollSpinSeconds = 1.15 -- animação do giro (embaralha) até os itens aparecerem
+Economy.RollAgainAfter = 0.5 -- depois que os itens aparecem, quanto falta para poder girar de novo
 Economy.MaxSimultaneousRolls = 5
 -- Preço de COMPRA das peças e armas nos pedestais da roleta (mesmo para qualquer peça ou arma do tier).
 -- Preço do tier t = Base × Growth^(t-1), arredondado para 2 algarismos: $25, $70, $200, $550,
