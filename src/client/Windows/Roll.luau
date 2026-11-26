@@ -136,20 +136,32 @@ local function drawOdds(data: any)
 		rowCorner.CornerRadius = UDim.new(0.3, 0)
 		rowCorner.Parent = row
 		row.Parent = card
-		Cards.Text(row, tier.Name, UDim2.fromScale(0.58, 0.8), UDim2.fromScale(0.04, 0.1), {
+		Cards.Text(row, tier.Name, UDim2.fromScale(0.42, 0.8), UDim2.fromScale(0.03, 0.1), {
 			TextColor3 = tier.Color,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			StrokeThickness = 2,
 		})
 		local text = if odd >= 0.1 then string.format("%.2f%%", odd) else string.format("%.4f%%", odd)
-		Cards.Text(row, text, UDim2.fromScale(0.38, 0.7), UDim2.fromScale(0.58, 0.15), {
+		Cards.Text(row, text, UDim2.fromScale(0.3, 0.62), UDim2.fromScale(0.43, 0.19), {
 			TextXAlignment = Enum.TextXAlignment.Right,
-			StrokeThickness = 2,
+			StrokeThickness = 1.5,
 		})
+		-- preço do tier (valor de venda)
+		Cards.Text(
+			row,
+			Cards.Money(Economy.ItemValue(i)),
+			UDim2.fromScale(0.23, 0.7),
+			UDim2.fromScale(0.75, 0.15),
+			{
+				TextColor3 = Color3.fromRGB(150, 255, 110),
+				TextXAlignment = Enum.TextXAlignment.Right,
+				StrokeThickness = 1.5,
+			}
+		)
 	end
 	Cards.Text(
 		card,
-		"80% peças • 20% armas",
+		"80% peças • 20% armas • $ = valor",
 		UDim2.fromScale(0.9, 0.05),
 		UDim2.fromScale(0.05, 0.84 + 0.03),
 		{
@@ -259,16 +271,16 @@ local function refresh(force: boolean?)
 end
 
 function Roll.Create(): Ui.Window
-	local window = Ui.Window("Roll", "🎰 Roleta", Vector2.new(740, 460))
+	local window = Ui.Window("Roll", "🎰 Roleta", Vector2.new(790, 460))
 	local body = window.Body
 
-	oddsPanel = Ui.Frame(body, UDim2.new(0, 230, 1, 0), T.Background, 1)
+	oddsPanel = Ui.Frame(body, UDim2.new(0, 280, 1, 0), T.Background, 1)
 
 	controls = Ui.Frame(body, UDim2.new(0, 200, 1, 0), T.Background, 1)
-	controls.Position = UDim2.fromOffset(242, 0)
+	controls.Position = UDim2.fromOffset(292, 0)
 
-	resultsArea = Ui.Grid(body, UDim2.new(1, -460, 1, 0), UDim2.fromOffset(120, 96), 10)
-	resultsArea.Position = UDim2.fromOffset(456, 0)
+	resultsArea = Ui.Grid(body, UDim2.new(1, -510, 1, 0), UDim2.fromOffset(120, 96), 10)
+	resultsArea.Position = UDim2.fromOffset(506, 0)
 	local pad = Instance.new("UIPadding")
 	pad.PaddingTop = UDim.new(0, 6)
 	pad.PaddingLeft = UDim.new(0, 6)

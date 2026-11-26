@@ -107,7 +107,7 @@ local function renderDetail(data: any)
 		end
 	end, UDim2.fromOffset(110, 38), free >= 3 and nextKey ~= nil).LayoutOrder =
 		1
-	Ui.Button(actions, `Vender ({Economy.SellValue(item.Tier)})`, T.Bad, function()
+	Ui.Button(actions, `Vender ${Ui.FormatNumber(Economy.SellValue(item.Tier))}`, T.Bad, function()
 		local r = State.Call("Sell", key, 1)
 		if r and r.Ok then
 			Sound.Play("Cash")

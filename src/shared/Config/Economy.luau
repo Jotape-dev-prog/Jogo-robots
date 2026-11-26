@@ -9,7 +9,12 @@ local Economy = {}
 Economy.StartingCash = 250
 Economy.RollCost = 100 -- custo por giro da roleta
 Economy.MaxSimultaneousRolls = 5
-Economy.SellBaseValue = 20 -- valor de venda no tier 1 (× multiplicador do tier)
+-- Preço das peças e armas (é o valor de venda e o valor mostrado nos pedestais e no inventário).
+-- Preço do tier t = Base × Growth^(t-1), arredondado para 2 algarismos ($4, $14, $49, $170, $600,
+-- $2.1K, $7.4K, $26K, $90K). Growth > 3: fundir 3 peças vale ~17% mais que vender as 3.
+-- Com estes números um giro de $100 vale em média $44 (sorte ×1) e nunca passa de $100, nem com
+-- a sorte no limite (×25): girar com Auto-Vender não dá lucro. Conta em docs/precificacao_pecas.py.
+Economy.ItemPrice = { Base = 4, Growth = 3.5 }
 
 Economy.DefeatCashLossPercent = 0.10 -- perda ao sofrer 3 invasões
 Economy.PvpDeathCashLossPercent = 0.05
@@ -114,8 +119,29 @@ function Economy.RollCells(level: number?): number
 	return math.min(1 + (level or 0), Economy.MaxSimultaneousRolls)
 end
 
+-- Arredonda para 2 algarismos significativos (preços redondos: 170, 2100, 26000...).
+local function roundPrice(x: number): number
+	if x < 100 then
+		return math.floor(x + 0.5)
+	end
+	local step = 10 ^ (math.floor(math.log10(x)) - 1)
+	return math.floor(x / step + 0.5) * step
+end
+
+local itemValues: { number } = {}
+for tier = 1, Rarity.Count do
+	itemValues[tier] = roundPrice(Economy.ItemPrice.Base * Economy.ItemPrice.Growth ^ (tier - 1))
+end
+Economy.ItemValues = itemValues
+
+-- Preço de uma peça ou arma do tier (mesmo valor para qualquer tipo de peça ou arma).
+function Economy.ItemValue(tier: number): number
+	return itemValues[math.clamp(tier, 1, Rarity.Count)]
+end
+
+-- Quanto o jogador recebe ao vender (hoje = o preço cheio).
 function Economy.SellValue(tier: number): number
-	return math.floor(Economy.SellBaseValue * Rarity.Multiplier(tier))
+	return Economy.ItemValue(tier)
 end
 
 function Economy.UpgradeCost(name: string, level: number): number?

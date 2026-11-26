@@ -48,6 +48,7 @@ function Common.StatsText(key: string): string
 		return ""
 	end
 	local mult = Rarity.Multiplier(item.Tier)
+	local price = `Valor: ${Ui.FormatNumber(Economy.ItemValue(item.Tier))}`
 	if item.Kind == "Weapon" then
 		local w = Items.Weapons[item.Type]
 		local pattern = if w.Pattern == "Cone"
@@ -55,19 +56,21 @@ function Common.StatsText(key: string): string
 			elseif w.Pattern == "Circle" then `área + atordoa {w.Stun}s`
 			else `tiro que atravessa {w.MaxTargets}`
 		return string.format(
-			"Dano %s • Alcance %d • %.1fs • %s\nHP do avatar: %s",
+			"Dano %s • Alcance %d • %.1fs • %s\nHP do avatar: %s • %s",
 			Ui.FormatNumber(w.Damage * mult),
 			w.Range,
 			w.Cooldown,
 			pattern,
-			Ui.FormatNumber(Items.AvatarMaxHp(item.Tier))
+			Ui.FormatNumber(Items.AvatarMaxHp(item.Tier)),
+			price
 		)
 	end
 	local hp = (Items.PartBaseHp :: any)[item.Slot] * mult
 	local weight = (Economy.Factory.WorkerWeights :: any)[item.Slot]
 	return string.format(
-		"HP no robô: %s\nNa fábrica: renda x%.2f",
+		"HP no robô: %s • %s\nNa fábrica: renda x%.2f",
 		Ui.FormatNumber(hp),
+		price,
 		Rarity.Multiplier(item.Tier) ^ weight
 	)
 end
