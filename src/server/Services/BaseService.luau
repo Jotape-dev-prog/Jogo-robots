@@ -415,21 +415,30 @@ function BaseService.SetRollCells(player: Player, cells: number)
 	end
 end
 
--- Põe o resultado de um giro nos pedestais (todos os jogadores veem; o cliente anima a revelação).
-function BaseService.ShowRoll(player: Player, results: { any })
+-- Põe os itens de um giro nos pedestais (todos os jogadores veem; o cliente anima a revelação).
+function BaseService.ShowRoll(player: Player, offers: { any })
 	local area = rollArea(player)
 	if not area then
 		return
 	end
 	for i = 1, BaseDecor.PedestalCount do
 		local pedestal = area:FindFirstChild(`Pedestal{i}`)
-		local result = results[i]
+		local offer = offers[i]
 		if pedestal then
-			pedestal:SetAttribute("Item", if result then result.Key else "")
-			pedestal:SetAttribute("Sold", if result then result.Sold == true else false)
+			pedestal:SetAttribute("Item", if offer then offer.Key else "")
+			pedestal:SetAttribute("Bought", false)
 		end
 	end
 	area:SetAttribute("RollId", (area:GetAttribute("RollId") or 0) + 1)
+end
+
+-- Marca o item de um pedestal como comprado.
+function BaseService.MarkBought(player: Player, index: number)
+	local area = rollArea(player)
+	local pedestal = if area then area:FindFirstChild(`Pedestal{index}`) else nil
+	if pedestal then
+		pedestal:SetAttribute("Bought", true)
+	end
 end
 
 local function clearRollArea(base: Base)
@@ -440,7 +449,7 @@ local function clearRollArea(base: Base)
 	for _, pedestal in area:GetChildren() do
 		if pedestal:GetAttribute("Index") then
 			pedestal:SetAttribute("Item", "")
-			pedestal:SetAttribute("Sold", false)
+			pedestal:SetAttribute("Bought", false)
 		end
 	end
 	area:SetAttribute("Cells", 1)

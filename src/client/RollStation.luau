@@ -1,13 +1,14 @@
 --!strict
 -- Área da roleta (montada pelo servidor em BaseDecor):
---   • Os itens do último giro flutuam girando em cima dos pedestais, com a etiqueta: nome na cor
---     da raridade, raridade, chance ("1 em 2.5K") e valor de venda. Pedestais além dos "Giros por
---     Vez" ficam apagados com um cadeado.
+--   • O giro é grátis (recarga curta) e põe um item em cada pedestal aceso, com a etiqueta: nome na
+--     cor da raridade, raridade, chance ("1 em 2.5K") e o preço de compra. O dono compra o que
+--     quiser (E no pedestal, ou pela janela da Roleta); os itens ficam lá até o próximo giro.
+--     Pedestais além dos "Giros por Vez" ficam apagados com um cadeado.
 --   • A cada giro (atributo RollId), os pedestais acesos embaralham itens e cores por um instante e
 --     depois revelam o resultado com um "pop" e brilho na cor da raridade. Todos veem; só o dono
 --     ouve o som.
---   • Na própria base: a tela da máquina mostra "GIRAR" e o custo, a barra em cima mostra quanto
---     falta para pagar o giro completo, e o E (prompt) gira direto.
+--   • Na própria base: a tela da máquina mostra "GIRAR / GRÁTIS", a barra em cima mostra a recarga,
+--     e o preço fica vermelho quando o dinheiro não dá.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -54,8 +55,12 @@ type Slot = {
 	BaseSize: Vector3,
 	PopAt: number,
 	Label: BillboardGui?,
+	Price: TextLabel?,
 	Lock: BillboardGui?,
 	Locked: boolean?,
+	Bought: boolean,
+	Prompt: ProximityPrompt?,
+	CanBuy: boolean, -- tem item à venda (o prompt só acende se o pedestal for o mais perto)
 }
 
 type Area = {
@@ -74,13 +79,17 @@ local RollStation = {}
 local areas: { [Instance]: Area } = {}
 local folder: Folder
 local busy = false
+local readyAt = 0 -- quando o próximo giro libera (recarga)
+local changed = Instance.new("BindableEvent")
+-- Disparado quando os itens dos pedestais da própria base mudam (a janela da Roleta escuta).
+RollStation.Changed = changed.Event
 
 -- Elementos da máquina da própria base
 local own: Area? = nil
 local screenGui: SurfaceGui? = nil
 local screenTitle: TextLabel? = nil
 local screenCost: TextLabel? = nil
-local barGui: BillboardGui? = nil
+local barGui: SurfaceGui? = nil
 local barFill: Frame? = nil
 local barText: TextLabel? = nil
 
@@ -197,7 +206,33 @@ local function clearLabel(slot: Slot)
 	end
 end
 
-local function showLabel(slot: Slot, key: string, sold: boolean)
+local GREEN = Color3.fromRGB(110, 240, 80)
+local RED = Color3.fromRGB(255, 90, 80)
+
+local function isOwnBase(base: Instance): boolean
+	return base:GetAttribute("OwnerUserId") == player.UserId
+end
+
+-- Preço: verde se dá para comprar, vermelho se falta dinheiro (só na própria base), e
+-- "COMPRADO" depois da compra.
+local function paintPrice(slot: Slot, own: boolean)
+	local label = slot.Price
+	local item = Items.Parse(slot.Item)
+	if not label or not item then
+		return
+	end
+	if slot.Bought then
+		label.Text = "COMPRADO" -- (símbolos como ✔ apagam o texto nesta etiqueta)
+		label.TextColor3 = GREEN
+		return
+	end
+	local price = Economy.BuyPrice(item.Tier)
+	label.Text = Cards.Money(price)
+	local data = State.Data
+	label.TextColor3 = if own and data and data.Cash < price then RED else GREEN
+end
+
+local function showLabel(slot: Slot, key: string, own: boolean)
 	clearLabel(slot)
 	local item = Items.Parse(key)
 	if not item then
@@ -216,16 +251,17 @@ local function showLabel(slot: Slot, key: string, sold: boolean)
 	textRow(gui, itemName(key), 0, 0.34, tier.Color)
 	textRow(gui, tier.Name, 0.34, 0.22, tier.Color)
 	textRow(gui, chanceText(key), 0.56, 0.2, Color3.new(1, 1, 1))
-	local value = Economy.SellValue(item.Tier)
-	textRow(
-		gui,
-		if sold then `vendido +{Cards.Money(value)}` else Cards.Money(value),
-		0.76,
-		0.24,
-		if sold then Color3.fromRGB(255, 170, 70) else Color3.fromRGB(110, 240, 80)
-	)
+	slot.Price = textRow(gui, "", 0.76, 0.24, GREEN)
 	gui.Parent = slot.Pedestal -- só existe neste cliente
 	slot.Label = gui
+	paintPrice(slot, own)
+end
+
+-- Item comprado fica meio transparente no pedestal.
+local function paintModel(slot: Slot)
+	if slot.Model then
+		slot.Model.Transparency = if slot.Bought then 0.6 else 0
+	end
 end
 
 local function setLocked(slot: Slot, locked: boolean)
@@ -253,23 +289,51 @@ local function setLocked(slot: Slot, locked: boolean)
 	end
 end
 
+-- Prompt de compra: só na própria base, com item à venda e fora do giro.
+local function updatePrompt(slot: Slot, own: boolean, spinning: boolean)
+	local prompt = slot.Prompt
+	if not prompt then
+		return
+	end
+	local item = Items.Parse(slot.Item)
+	slot.CanBuy = own and item ~= nil and not slot.Bought and not spinning and not slot.Locked
+	if not slot.CanBuy then
+		prompt.Enabled = false
+	end
+	if item then
+		prompt.ObjectText = itemName(slot.Item)
+		prompt.ActionText = `Comprar {Cards.Money(Economy.BuyPrice(item.Tier))}`
+	end
+end
+
 -- Mostra o que o servidor marcou nos pedestais (sem animação).
 local function sync(area: Area)
 	local cells = area.Folder:GetAttribute("Cells")
 	local open = if typeof(cells) == "number" then cells else 1
+	local own = isOwnBase(area.Base)
 	for _, slot in area.Slots do
 		setLocked(slot, slot.Index > open)
 		local key = slot.Pedestal:GetAttribute("Item")
 		local itemKey = if typeof(key) == "string" then key else ""
+		local bought = slot.Pedestal:GetAttribute("Bought") == true
 		if itemKey ~= slot.Item then
 			slot.Item = itemKey
+			slot.Bought = bought
 			showModel(slot, itemKey, false)
 			if itemKey == "" then
 				clearLabel(slot)
 			else
-				showLabel(slot, itemKey, slot.Pedestal:GetAttribute("Sold") == true)
+				showLabel(slot, itemKey, own)
 			end
+		elseif bought ~= slot.Bought then
+			slot.Bought = bought
+			paintPrice(slot, own)
 		end
+		paintModel(slot)
+		updatePrompt(slot, own, area.SpinUntil > 0)
+	end
+	if own then
+		changed:Fire()
 	end
 end
 
@@ -278,17 +342,20 @@ end
 --------------------------------------------------------------------------------
 
 local function isOwn(area: Area): boolean
-	return area.Base:GetAttribute("OwnerUserId") == player.UserId
+	return isOwnBase(area.Base)
 end
 
 local function startSpin(area: Area)
 	area.SpinUntil = os.clock() + SPIN_SECONDS
 	area.NextShuffle = 0
+	local own = isOwn(area)
 	for _, slot in area.Slots do
 		clearLabel(slot)
+		updatePrompt(slot, own, true)
 	end
-	if isOwn(area) then
+	if own then
 		Sound.Play("RollSpin")
+		changed:Fire()
 	end
 end
 
@@ -313,9 +380,10 @@ local function reveal(area: Area)
 		local key = slot.Pedestal:GetAttribute("Item")
 		local itemKey = if typeof(key) == "string" then key else ""
 		slot.Item = itemKey
+		slot.Bought = slot.Pedestal:GetAttribute("Bought") == true
 		showModel(slot, itemKey, true)
 		if itemKey ~= "" then
-			showLabel(slot, itemKey, slot.Pedestal:GetAttribute("Sold") == true)
+			showLabel(slot, itemKey, isOwn(area))
 			local item = Items.Parse(itemKey)
 			if item then
 				best = math.max(best, item.Tier)
@@ -336,23 +404,34 @@ end
 -- Máquina da própria base
 --------------------------------------------------------------------------------
 
-local function cost(data: any): (number, number)
-	local cells = Economy.RollCells(data.Upgrades.Rolls)
-	return cells, cells * Economy.RollCost
-end
-
 local function refreshMachine()
 	local data = State.Data
-	if not data or not screenCost or not barFill or not barText then
+	if not data then
 		return
 	end
-	local cells, total = cost(data)
-	screenCost.Text = `x{cells}  •  {Cards.Money(total)}`
-	local ratio = math.clamp(data.Cash / total, 0, 1)
-	barFill.Size = UDim2.fromScale(ratio, 1)
-	barText.Text = if ratio >= 1
-		then "PRONTO! Aperte E"
-		else `{Cards.Money(data.Cash)} / {Cards.Money(total)}`
+	if screenCost then
+		screenCost.Text = `GRÁTIS  •  x{Economy.RollCells(data.Upgrades.Rolls)}`
+	end
+	if own then
+		for _, slot in own.Slots do
+			paintPrice(slot, true)
+		end
+	end
+end
+
+-- Barra de recarga (chamada a cada frame na própria base).
+local lastBarText = ""
+local function updateBar(now: number)
+	if not barFill or not barText then
+		return
+	end
+	local left = math.max(0, readyAt - now)
+	barFill.Size = UDim2.fromScale(1 - left / Economy.RollCooldown, 1)
+	local text = if left <= 0 then "PRONTO! Aperte E" else string.format("Recarregando %.1fs", left)
+	if text ~= lastBarText then
+		lastBarText = text
+		barText.Text = text
+	end
 end
 
 local function destroyMachineGui()
@@ -399,7 +478,7 @@ local function buildMachineGui(area: Area)
 	gui.Parent = player:WaitForChild("PlayerGui")
 	screenGui = gui
 
-	-- Barra verde na faixa acima da tela: quanto do giro completo já dá para pagar
+	-- Barra verde na faixa acima da tela: recarga do giro
 	local barScreen = area.Folder:FindFirstChild("RollBarScreen")
 	if not barScreen or not barScreen:IsA("BasePart") then
 		return
@@ -496,8 +575,12 @@ local function register(base: Instance, rollFolder: Instance)
 				BaseSize = Vector3.one,
 				PopAt = -10,
 				Label = nil,
+				Price = nil,
 				Lock = nil,
 				Locked = nil,
+				Bought = false,
+				Prompt = child:FindFirstChild("BuyPrompt") :: ProximityPrompt?,
+				CanBuy = false,
 			})
 		end
 	end
@@ -512,7 +595,7 @@ local function register(base: Instance, rollFolder: Instance)
 		and rollFolder:FindFirstChild("RollScreen") ~= nil
 		and rollFolder:FindFirstChild("RollBarScreen") ~= nil
 	for _, slot in slots do
-		complete = complete and #slot.Glows == 5
+		complete = complete and #slot.Glows == 5 and slot.Prompt ~= nil
 	end
 	if not complete then
 		return
@@ -544,14 +627,17 @@ local function register(base: Instance, rollFolder: Instance)
 		end
 	end)
 	for _, slot in slots do
-		slot.Pedestal:GetAttributeChangedSignal("Item"):Connect(function()
-			if area.SpinUntil == 0 then
-				sync(area)
-			end
-		end)
+		for _, attribute in { "Item", "Bought" } do
+			slot.Pedestal:GetAttributeChangedSignal(attribute):Connect(function()
+				if area.SpinUntil == 0 then
+					sync(area)
+				end
+			end)
+		end
 	end
 	base:GetAttributeChangedSignal("OwnerUserId"):Connect(function()
 		updateOwnership(area)
+		sync(area)
 	end)
 end
 
@@ -569,29 +655,105 @@ end
 -- API
 --------------------------------------------------------------------------------
 
--- Gira todos os pedestais acesos (ou quantos o dinheiro pagar). Chamado pelo E na máquina.
+-- Máquina e pedestais usam o E: só o mais perto do jogador (medido pela frente de cada um) fica
+-- com o prompt aceso. Sem isso, perto da máquina o E girava em vez de comprar o pedestal do meio.
+local PROMPT_RANGE = 7
+local function choosePrompt(area: Area)
+	local character = player.Character
+	local root = if character then character:FindFirstChild("HumanoidRootPart") else nil
+	if not root or not root:IsA("BasePart") then
+		return
+	end
+	local at = root.Position
+	local function distance(part: BasePart, halfDepth: number): number
+		local front = (part.CFrame * CFrame.new(0, 0, -halfDepth)).Position
+		local d = front - at
+		return math.sqrt(d.X * d.X + d.Z * d.Z)
+	end
+	local best: ProximityPrompt? = nil
+	local bestDistance = PROMPT_RANGE
+	if area.Machine and area.Prompt then
+		local d = distance(area.Machine, area.Machine.Size.Z / 2)
+		if d < bestDistance then
+			best, bestDistance = area.Prompt, d
+		end
+	end
+	for _, slot in area.Slots do
+		if slot.CanBuy and slot.Prompt then
+			local d = distance(slot.Pedestal, slot.Pedestal.Size.Z / 2)
+			if d < bestDistance then
+				best, bestDistance = slot.Prompt, d
+			end
+		end
+	end
+	if area.Prompt then
+		area.Prompt.Enabled = best == area.Prompt or best == nil
+	end
+	for _, slot in area.Slots do
+		if slot.Prompt then
+			local on = slot.CanBuy and slot.Prompt == best
+			if slot.Prompt.Enabled ~= on then
+				slot.Prompt.Enabled = on
+			end
+		end
+	end
+end
+
+-- Gira a roleta (grátis). Chamado pelo E na máquina ou pela janela da Roleta.
 function RollStation.Roll()
-	if busy then
-		return
-	end
-	local data = State.Data
-	if not data then
-		return
-	end
-	local cells = Economy.RollCells(data.Upgrades.Rolls)
-	local count = math.min(cells, math.floor(data.Cash / Economy.RollCost))
-	if count < 1 then
-		Ui.Toast(`Cada giro custa {Cards.Money(Economy.RollCost)}`, Ui.Theme.Bad)
+	local now = os.clock()
+	if busy or now < readyAt then
 		return
 	end
 	busy = true
+	readyAt = now + Economy.RollCooldown
 	task.delay(SPIN_SECONDS + 0.15, function()
 		busy = false
 	end)
-	local result = State.Call("Roll", count)
-	if result and result.Ok and (result.Fused or 0) > 0 then
-		Ui.Toast(`Auto-Fundir: {result.Fused} fusões`, Ui.Theme.Good)
+	State.Call("Roll")
+end
+
+-- Compra o item do pedestal `index` da própria base.
+function RollStation.Buy(index: number)
+	local area = own
+	local slot = if area then area.Slots[index] else nil
+	if not slot or slot.Item == "" or slot.Bought then
+		return
 	end
+	local result = State.Call("BuyRollItem", index)
+	if result and result.Ok then
+		Sound.Play("Cash")
+		local item = Items.Parse(slot.Item)
+		local top = slot.Pedestal.Position + Vector3.new(0, 0.7 + ITEM_HEIGHT, 0)
+		FxController.Burst(top, if item then Rarity.Get(item.Tier).Color else GREEN, 0.25)
+		Ui.Toast(`Comprou {itemName(slot.Item)}!`, Ui.Theme.Good)
+		if (result.Fused or 0) > 0 then
+			Ui.Toast(`Auto-Fundir: {result.Fused} fusões`, Ui.Theme.Good)
+		end
+	end
+end
+
+export type Offer = { Index: number, Key: string, Bought: boolean }
+
+-- Itens à venda nos pedestais da própria base.
+function RollStation.Offers(): { Offer }
+	local list: { Offer } = {}
+	if own then
+		for _, slot in own.Slots do
+			if slot.Item ~= "" and not slot.Locked then
+				table.insert(list, { Index = slot.Index, Key = slot.Item, Bought = slot.Bought })
+			end
+		end
+	end
+	return list
+end
+
+function RollStation.IsSpinning(): boolean
+	return own ~= nil and own.SpinUntil > 0
+end
+
+function RollStation.CooldownLeft(): number
+	return math.max(0, readyAt - os.clock())
 end
 
 function RollStation.Start()
@@ -634,6 +796,10 @@ function RollStation.Start()
 			elseif area == own and screenTitle and screenTitle.Text ~= "GIRAR" then
 				screenTitle.Text = "GIRAR"
 				screenTitle.TextColor3 = Color3.new(1, 1, 1)
+			end
+			if area == own then
+				updateBar(now)
+				choosePrompt(area)
 			end
 			for _, slot in area.Slots do
 				local model = slot.Model

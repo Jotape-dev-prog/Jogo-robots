@@ -19,9 +19,9 @@ local STEPS: { Step } = {
 		end,
 	},
 	{
-		Text = "🎰 Use o dinheiro dos abates na <b>Roleta</b> para ganhar peças e armas.",
+		Text = "🎰 Gire a <b>Roleta</b> (grátis) e compre peças e armas nos pedestais com o dinheiro dos abates.",
 		Done = function(data)
-			return data.Stats.Rolls >= 1
+			return (data.Stats.Purchases or 0) >= 1
 		end,
 	},
 	{

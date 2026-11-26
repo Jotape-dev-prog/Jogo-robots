@@ -7,14 +7,18 @@ local Items = require(script.Parent.Items)
 local Economy = {}
 
 Economy.StartingCash = 250
-Economy.RollCost = 100 -- custo por giro da roleta
+-- Roleta: o giro é grátis e põe itens nos pedestais, cada um com o preço do tier; o jogador compra os
+-- que quiser e eles ficam lá até o próximo giro. A recarga impede girar sem parar.
+Economy.RollCooldown = 3 -- segundos entre giros
 Economy.MaxSimultaneousRolls = 5
--- Preço das peças e armas (é o valor de venda e o valor mostrado nos pedestais e no inventário).
--- Preço do tier t = Base × Growth^(t-1), arredondado para 2 algarismos ($4, $14, $49, $170, $600,
--- $2.1K, $7.4K, $26K, $90K). Growth > 3: fundir 3 peças vale ~17% mais que vender as 3.
--- Com estes números um giro de $100 vale em média $44 (sorte ×1) e nunca passa de $100, nem com
--- a sorte no limite (×25): girar com Auto-Vender não dá lucro. Conta em docs/precificacao_pecas.py.
-Economy.ItemPrice = { Base = 4, Growth = 3.5 }
+-- Preço de COMPRA das peças e armas nos pedestais da roleta (mesmo para qualquer peça ou arma do tier).
+-- Preço do tier t = Base × Growth^(t-1), arredondado para 2 algarismos: $25, $70, $200, $550,
+-- $1.5K, $4.3K, $12K, $34K, $94K. Fica perto do custo de antes (giro de $100 + forja ≈ $16,5 por
+-- Comum equivalente). Growth < 3: um item raro no pedestal sai mais barato que fundir Comuns até ele.
+-- Venda = SellRatio do preço; comprar e revender (ou comprar 3, fundir e vender) sempre perde ~40%.
+-- Contas em docs/precificacao_pecas.py.
+Economy.ItemPrice = { Base = 25, Growth = 2.8 }
+Economy.SellRatio = 0.6
 
 Economy.DefeatCashLossPercent = 0.10 -- perda ao sofrer 3 invasões
 Economy.PvpDeathCashLossPercent = 0.05
@@ -128,20 +132,23 @@ local function roundPrice(x: number): number
 	return math.floor(x / step + 0.5) * step
 end
 
-local itemValues: { number } = {}
+local buyPrices: { number } = {}
+local sellValues: { number } = {}
 for tier = 1, Rarity.Count do
-	itemValues[tier] = roundPrice(Economy.ItemPrice.Base * Economy.ItemPrice.Growth ^ (tier - 1))
+	buyPrices[tier] = roundPrice(Economy.ItemPrice.Base * Economy.ItemPrice.Growth ^ (tier - 1))
+	sellValues[tier] = roundPrice(buyPrices[tier] * Economy.SellRatio)
 end
-Economy.ItemValues = itemValues
+Economy.BuyPrices = buyPrices
+Economy.SellValues = sellValues
 
--- Preço de uma peça ou arma do tier (mesmo valor para qualquer tipo de peça ou arma).
-function Economy.ItemValue(tier: number): number
-	return itemValues[math.clamp(tier, 1, Rarity.Count)]
+-- Preço de compra de uma peça ou arma do tier (pedestais da roleta).
+function Economy.BuyPrice(tier: number): number
+	return buyPrices[math.clamp(tier, 1, Rarity.Count)]
 end
 
--- Quanto o jogador recebe ao vender (hoje = o preço cheio).
+-- Quanto o jogador recebe ao vender (60% do preço de compra).
 function Economy.SellValue(tier: number): number
-	return Economy.ItemValue(tier)
+	return sellValues[math.clamp(tier, 1, Rarity.Count)]
 end
 
 function Economy.UpgradeCost(name: string, level: number): number?

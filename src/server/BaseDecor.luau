@@ -1,7 +1,8 @@
 --!strict
 -- Área da roleta e painéis de upgrade da base, no estilo "painel de fábrica":
---   • Roleta: 5 pedestais escuros com quadradinhos em relevo e luz azul, a máquina "GIRAR" na
---     frente do pedestal do meio e um painel com os upgrades da roleta (Sorte e Giros por vez).
+--   • Roleta: 5 pedestais escuros com quadradinhos em relevo e luz azul (cada um com o prompt de
+--     comprar o item), a máquina "GIRAR" (grátis) na frente do pedestal do meio e um painel com os
+--     upgrades da roleta (Sorte e Giros por vez).
 --   • Na cerca da direita: painel grande de upgrades (2×2) e um painel menor com o Rebirth.
 -- O servidor só monta as peças e marca nomes/atributos. Cartões, itens nos pedestais e etiquetas
 -- são desenhados no cliente (BaseBoards e RollStation), que sabe os números do próprio jogador.
@@ -236,6 +237,19 @@ function BaseDecor.RollArea(parent: Instance, frame: CFrame): Folder
 		)
 		pedestal:SetAttribute("Index", i)
 		pedestal:SetAttribute("Item", "")
+		pedestal:SetAttribute("Bought", false)
+		-- Comprar o item do pedestal (o cliente só liga no próprio pedestal com item à venda)
+		local buy = Instance.new("ProximityPrompt")
+		buy.Name = "BuyPrompt"
+		buy.ActionText = "Comprar"
+		buy.ObjectText = ""
+		buy.HoldDuration = 0
+		buy.MaxActivationDistance = 9 -- o cliente acende só o prompt mais perto (máquina ou pedestal)
+		buy.RequiresLineOfSight = false
+		buy.Enabled = false
+		buy:SetAttribute("Action", "Buy")
+		buy:SetAttribute("Index", i)
+		buy.Parent = pedestal
 		-- Tampa escura afundada com contorno azul aceso
 		part({
 			Name = "PedestalTop",
@@ -302,7 +316,7 @@ function BaseDecor.RollArea(parent: Instance, frame: CFrame): Folder
 		CanCollide = false,
 	}, area)
 	surfaceText(screen, "GIRAR", Color3.new(1, 1, 1), Color3.fromRGB(14, 14, 18), 60)
-	-- Faixa da barra verde (acima da tela): o cliente mostra quanto do giro já dá para pagar
+	-- Faixa da barra verde (acima da tela): o cliente mostra a recarga do giro
 	part({
 		Name = "RollBarScreen",
 		Size = Vector3.new(3.1, 0.5, 0.1),
@@ -339,9 +353,9 @@ function BaseDecor.RollArea(parent: Instance, frame: CFrame): Folder
 	}, area)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ObjectText = "Roleta"
-	prompt.ActionText = "Girar"
+	prompt.ActionText = "Girar (grátis)"
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 10
+	prompt.MaxActivationDistance = 9 -- o cliente acende só o prompt mais perto (máquina ou pedestal)
 	prompt.RequiresLineOfSight = false
 	prompt:SetAttribute("Action", "Roll")
 	prompt.Parent = body

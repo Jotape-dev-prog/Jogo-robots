@@ -54,10 +54,17 @@ RunController.Start()
 RollStation.Start()
 BaseBoards.Start(Upgrades.OpenRebirth)
 
--- Painéis da base: a máquina da roleta gira direto; a bancada da forja e o estande abrem a tela.
+-- Painéis da base: a máquina da roleta gira, os pedestais compram; a forja e o estande abrem a tela.
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt)
-	if prompt:GetAttribute("Action") == "Roll" then
+	local action = prompt:GetAttribute("Action")
+	if action == "Roll" then
 		task.spawn(RollStation.Roll)
+		return
+	elseif action == "Buy" then
+		local index = prompt:GetAttribute("Index")
+		if typeof(index) == "number" then
+			task.spawn(RollStation.Buy, index)
+		end
 		return
 	end
 	local target = prompt:GetAttribute("OpensWindow")

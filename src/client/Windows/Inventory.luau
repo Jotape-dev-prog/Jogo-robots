@@ -92,7 +92,7 @@ local function renderDetail(data: any)
 		TextColor3 = T.TextDim,
 	}).LayoutOrder =
 		2
-	Ui.Label(detail, Common.StatsText(key), UDim2.new(1, 0, 0, 44), { TextWrapped = true }).LayoutOrder = 3
+	Ui.Label(detail, Common.StatsText(key), UDim2.new(1, 0, 0, 62), { TextWrapped = true }).LayoutOrder = 3
 
 	local actions = Ui.Frame(detail, UDim2.new(1, 0, 0, 40), T.Background, 1)
 	actions.LayoutOrder = 4
@@ -116,7 +116,7 @@ local function renderDetail(data: any)
 		2
 
 	Ui.Label(detail, "Equipar em:", UDim2.new(1, 0, 0, 22), { TextColor3 = T.Accent }).LayoutOrder = 5
-	local targetsArea = Ui.Grid(detail, UDim2.new(1, 0, 1, -200), UDim2.fromOffset(92, 34), 6)
+	local targetsArea = Ui.Grid(detail, UDim2.new(1, 0, 1, -220), UDim2.fromOffset(92, 34), 6)
 	targetsArea.LayoutOrder = 6
 	local canEquip = free >= 1
 	for i, target in equipTargets(data, key) do

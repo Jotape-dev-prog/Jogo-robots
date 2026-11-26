@@ -46,6 +46,7 @@ export type PlayerData = {
 	Stats: {
 		Kills: number,
 		Rolls: number,
+		Purchases: number,
 		Defeats: number,
 	},
 }
@@ -85,7 +86,7 @@ local Template: PlayerData = {
 	Upgrades = { KillValue = 0, Rolls = 0, Luck = 0, Grid = 0 },
 	Settings = { AutoFuse = false, AutoSellBelowTier = 0, HordePaused = false },
 	TradeLog = {},
-	Stats = { Kills = 0, Rolls = 0, Defeats = 0 },
+	Stats = { Kills = 0, Rolls = 0, Purchases = 0, Defeats = 0 },
 }
 
 return Template

@@ -118,37 +118,51 @@ function InventoryService.GrantRolls(player: Player, count: number, luckMultipli
 	return results
 end
 
-local function handleRoll(player: Player, count: any): RemoteGuard.Result
-	if not RemoteGuard.IsInt(count, 1, InventoryService.MaxRolls(player)) then
-		return RemoteGuard.Fail("Quantidade inválida")
+type Offer = { Key: string, Tier: number, Bought: boolean }
+local offers: { [Player]: { Offer } } = {} -- itens nos pedestais (até o próximo giro)
+local nextRoll: { [Player]: number } = {}
+
+-- Giro grátis: sorteia um item por pedestal aceso e põe nos pedestais com o preço.
+local function handleRoll(player: Player): RemoteGuard.Result
+	local now = os.clock()
+	if now < (nextRoll[player] or 0) - 0.15 then -- folga para o atraso da rede
+		return { Ok = false, Error = "Recarregando", Silent = true }
+	end
+	nextRoll[player] = now + Economy.RollCooldown
+	local list: { Offer } = {}
+	for _ = 1, InventoryService.MaxRolls(player) do
+		local key = rollOne(player)
+		table.insert(list, { Key = key, Tier = (Items.Parse(key) :: Items.ParsedItem).Tier, Bought = false })
+	end
+	offers[player] = list
+	DataService.Increment(player, { "Stats", "Rolls" }, 1)
+	BaseService.ShowRoll(player, list)
+	return { Ok = true, Offers = list, Cooldown = Economy.RollCooldown }
+end
+
+-- Compra o item de um pedestal pelo preço do tier.
+local function handleBuyRollItem(player: Player, index: any): RemoteGuard.Result
+	local list = offers[player]
+	if not list or not RemoteGuard.IsInt(index, 1, #list) then
+		return RemoteGuard.Fail("Nada neste pedestal")
+	end
+	local offer = list[index]
+	if offer.Bought then
+		return RemoteGuard.Fail("Já comprado")
 	end
 	local data = DataService.Get(player)
 	if not data then
 		return RemoteGuard.Fail("Sem dados")
 	end
-	local cost = count * Economy.RollCost
-	if not DataService.SpendCash(player, cost) then
+	if not DataService.SpendCash(player, Economy.BuyPrice(offer.Tier)) then
 		return RemoteGuard.Fail("Dinheiro insuficiente")
 	end
-
-	local results = {}
-	local autoSellBelow = data.Settings.AutoSellBelowTier
-	for _ = 1, count do
-		local key = rollOne(player)
-		local item = Items.Parse(key) :: Items.ParsedItem
-		local sold = autoSellBelow > 0 and item.Tier < autoSellBelow
-		if sold then
-			DataService.AddCash(player, Economy.SellValue(item.Tier), false)
-		else
-			DataService.AddItem(player, key, 1)
-		end
-		table.insert(results, { Key = key, Tier = item.Tier, Sold = sold })
-	end
-	DataService.Increment(player, { "Stats", "Rolls" }, count)
-
+	offer.Bought = true
+	DataService.AddItem(player, offer.Key, 1)
+	DataService.Increment(player, { "Stats", "Purchases" }, 1)
+	BaseService.MarkBought(player, index)
 	local fused = if data.Settings.AutoFuse then autoFuse(player) else 0
-	BaseService.ShowRoll(player, results)
-	return { Ok = true, Results = results, Fused = fused }
+	return { Ok = true, Key = offer.Key, Fused = fused }
 end
 
 --------------------------------------------------------------------------------
@@ -386,7 +400,12 @@ local function handleBuyUpgrade(player: Player, name: any): RemoteGuard.Result
 end
 
 function InventoryService.Start()
-	RemoteGuard.Handle("Roll", 4, 2, handleRoll)
+	RemoteGuard.Handle("Roll", 3, 1, handleRoll)
+	RemoteGuard.Handle("BuyRollItem", 12, 6, handleBuyRollItem)
+	game:GetService("Players").PlayerRemoving:Connect(function(player)
+		offers[player] = nil
+		nextRoll[player] = nil
+	end)
 	RemoteGuard.Handle("Fuse", 10, 5, handleFuse)
 	RemoteGuard.Handle("Sell", 10, 5, handleSell)
 	RemoteGuard.Handle("Equip", 15, 8, handleEquip)
